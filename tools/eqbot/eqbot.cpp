@@ -1406,14 +1406,14 @@ namespace
 			Step(left > 0 && left < absorbs, "rune absorbs", b);
 		}
 
-		// An NPC of a caster's class casts what its spell list has for its level: a level 10 wizard, set on
-		// us while nothing can hurt us (GM #invul).
+		// An NPC of a caster's class casts what its spell list has for its level: a level 45 wizard, set on
+		// us while nothing can hurt us (GM #invul). A town's guards come to help: it needs hit points.
 		{
 			int self = st.myId ? st.myId : meId, wizard = 0;
 			uint16_t aim[2] = { (uint16_t)self, 0 };
 			z.Send(kClientTarget, aim, sizeof(aim));
 			Say(z, charname, "#invul 1");
-			Say(z, charname, "#spawn Casttest 1 10 0 - - 12");	// name race level material hp gender class
+			Say(z, charname, "#spawn Casttest 1 45 0 30000 - 12");	// name race level material hp gender class
 			got = Collect(z, 10000, [&](const std::vector<Packet*>&) {
 				for (size_t i = 0; i < spawns.size(); i++)
 					if (spawns[i].name.compare(0, 8, "Casttest") == 0)
@@ -1449,7 +1449,7 @@ namespace
 			Say(z, charname, "#invul 0");
 			got = z.Poll(1000);
 			DeleteAll(got);
-			snprintf(b, sizeof(b), "a level 10 wizard cast %d times, spell %d last", casts, spell);
+			snprintf(b, sizeof(b), "a level 45 wizard cast %d times, spell %d last", casts, spell);
 			Step(casts >= 2, "NPC caster", casts ? b : (wizard ? "no cast: " + said : "not spawned: " + said));
 		}
 
