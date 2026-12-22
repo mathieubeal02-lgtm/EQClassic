@@ -17,7 +17,8 @@ curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.
 
 # The zones a bot climbs, in order: <zone> = <levels> <town next door or -> <merchant to try first or -> [camp x,y,z]
 # (the camp: what it hunts around; without it, where the bot is bound)
-# (trolls: Innothule, then the Feerrott; Grobb sells bread and milk to both)
+# (trolls: Innothule, then the Feerrott; Grobb sells bread and milk to both. The Feerrott has little prey of levels
+# 6 to 10, and a level 25 bard next to the line from Innothule)
 [ladder]
-innothule = 1-7 grobb Ootok
-feerrott = 8-14 - - -3096,-1053,-9
+innothule = 1-10 grobb Ootok
+feerrott = 11-14 - - -1794,-827,-24

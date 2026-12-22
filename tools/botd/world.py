@@ -91,6 +91,7 @@ class Bot:
     def __init__(self, index, zone):
         self.index, self.name, self.account = index, bot_name(index), 'bot_%03d' % index
         self.zone, self.level = zone, 1
+        self.home = None	# the zone of its last hunt
         self.proc, self.until, self.back_at, self.sessions, self.strayed = None, 0, 0, 0, 0
 
 
@@ -145,7 +146,11 @@ class World:
             bot.zone = z[-1]
 
     def step_for(self, bot):
-        """The ladder step the bot should hunt in: the first whose top level it has not passed."""
+        """The ladder step the bot should hunt in: the first whose top level it has not passed. The one it hunts in
+        already while it is at most a level short of it: a death takes a level back, and its corpse is there."""
+        for s in self.ladder:
+            if s.zone == bot.home and s.min - 1 <= bot.level <= s.max:
+                return s
         for s in self.ladder:
             if bot.level <= s.max:
                 return s
@@ -161,7 +166,7 @@ class World:
         if step.zone != bot.zone and not legs:
             self.say(now, 'Move', bot=bot.name, result='no_route', **{'from': bot.zone, 'to': step.zone})
             step = next((s for s in self.ladder if s.zone == bot.zone), step)	# stay where it is
-        bot.until, bot.sessions = now + minutes * 60, bot.sessions + 1
+        bot.until, bot.sessions, bot.home = now + minutes * 60, bot.sessions + 1, step.zone
         self.say(now, 'Start', bot=bot.name, level=bot.level, zone=step.zone, minutes=minutes, town=step.town or '-')
         if legs:
             self.say(now, 'Move', bot=bot.name, level=bot.level, route=','.join(legs), **{'from': bot.zone})

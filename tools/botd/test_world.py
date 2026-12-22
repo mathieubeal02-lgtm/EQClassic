@@ -45,6 +45,10 @@ def main():
     check(w.step_for(bot).zone == 'innothule', 'ladder: level 5 hunts in Innothule')
     bot.level = 9
     check(w.step_for(bot).zone == 'feerrott' and w.step_for(bot).town == '', 'ladder: level 9 moves to the Feerrott')
+    bot.home, bot.level = 'feerrott', 7
+    check(w.step_for(bot).zone == 'feerrott', 'ladder: a level lost by dying, still in the Feerrott')
+    bot.level = 6
+    check(w.step_for(bot).zone == 'innothule', 'ladder: two levels short, back to Innothule')
     bot.level = 40
     check(w.step_for(bot).zone == 'feerrott', 'ladder: past the last step, the last zone')
     # read_log: a bot that left during a trip to town is in town, with the level of its last zone-in
