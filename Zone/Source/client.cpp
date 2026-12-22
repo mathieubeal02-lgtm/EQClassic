@@ -3079,7 +3079,7 @@ void Client::LoadSpells()
 			this->buffs[i].durationformula = pp_buff->GetSpellBuffDurationFormula();
 			this->buffs[i].diseasecounters = pp_buff->GetDiseaseCounters();
 			this->buffs[i].poisoncounters = pp_buff->GetPoisonCounters();
-			this->buffs[i].damageRune = pp_buff->GetRuneAmount();
+			this->buffs[i].damageRune = spells_handler.CalcRuneAmount(pp_buff, this->buffs[i].casterlevel);
 			this->pp.buffs[i].visable = 2;
 		}
 		else

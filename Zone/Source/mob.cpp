@@ -829,7 +829,7 @@ void Mob::ShowBuffs(Client* client) {
 			if (buffs[i].durationformula == BDF_Permanent)
 				client->Message(BLACK, "  %i: %s: Permanent", i, name);
 			else
-				client->Message(BLACK, "  %i: %s: %i tics left, formula: %i", i, name, buffs[i].ticsremaining, (int)buffs[i].durationformula);
+				client->Message(BLACK, "  %i: %s: %i tics left, formula: %i, absorbs: %i", i, name, buffs[i].ticsremaining, (int)buffs[i].durationformula, buffs[i].damageRune);
 		}
 	}
 }

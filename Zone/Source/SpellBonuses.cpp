@@ -12,7 +12,7 @@ extern		Database			database;
 
 ///////////////////////////////////////////////////
 
-void Mob::ApplySpellsBonuses(Spell* spell, int8 casterlevel, StatsStruct* newbon, int8 bardMod, int16 caster_id, bool isOnItem)
+void Mob::ApplySpellsBonuses(Spell* spell, int8 casterlevel, StatsStruct* newbon, int8 bardMod, int16 caster_id, bool isOnItem, int32 ticsElapsed)
 {
 	//Yeahlight: Spells are not loaded or a valid spell has not been supplied; abort
 	if(!spells_handler.SpellsLoaded() || !spell || spell->GetSpellID() == 0xFFFF)
@@ -26,7 +26,7 @@ void Mob::ApplySpellsBonuses(Spell* spell, int8 casterlevel, StatsStruct* newbon
 		int8	formula	= spell->GetSpellFormula(i);
 		sint16	base	= spell->GetSpellBase(i);
 		sint16	max		= spell->GetSpellMax(i);
-		sint32	amount	= spells_handler.CalcSpellValue(spell, i, casterlevel, bardMod);
+		sint32	amount	= spells_handler.CalcSpellValue(spell, i, casterlevel, bardMod, ticsElapsed);
 		switch (effect_id) {
 			case SE_TotalHP: {
 				newbon->HP += amount;
@@ -305,7 +305,11 @@ void Mob::CalcSpellBonuses(StatsStruct* newbon)
 			bardMod = CastToClient()->GetInstrumentModAppliedToSong(buffs[j].spell);
 
 		if(buffs[j].spell)
-			this->ApplySpellsBonuses(buffs[j].spell, buffs[j].casterlevel, newbon, bardMod, buffs[j].casterid);
+		{
+			//Reckless Strength, Splurt...: worth less, or more, with each tick gone by
+			sint32 ticsElapsed = spells_handler.CalcSpellBuffTics(buffs[j].casterlevel, buffs[j].spell) - (sint32)buffs[j].ticsremaining;
+			this->ApplySpellsBonuses(buffs[j].spell, buffs[j].casterlevel, newbon, bardMod, buffs[j].casterid, false, ticsElapsed > 0 ? ticsElapsed : 0);
+		}
 	}
 }
 
@@ -403,6 +407,10 @@ void Mob::TicProcess()
 			if(buffs[buffs_i].ticsremaining < 1) 
 			{
 				BuffFadeBySlot(buffs_i, true);
+			}
+			else if(buff_spell->HasDecayingEffect())
+			{
+				CalcBonuses(false, true);
 			}
 		}
 	}
