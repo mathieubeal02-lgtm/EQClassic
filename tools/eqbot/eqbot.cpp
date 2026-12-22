@@ -139,6 +139,7 @@ namespace
 	int Login(const std::string& host, int port, const std::string& user, const std::string& pass,
 	          std::string* outAccount = 0, std::string* outKey = 0, std::string* outWorld = 0)
 	{
+		int before = failures;	// this login's failures only: a bot refused once ("active character") tries again
 		EqSession s;
 		if (!s.Open(host, port))
 		{
@@ -240,7 +241,7 @@ namespace
 			*outKey = key;
 		if (outWorld)
 			*outWorld = ip;
-		return failures ? 1 : 0;
+		return failures > before ? 1 : 0;
 	}
 
 	// World and zone opcodes (Common/Include/eq_opcodes.h)
@@ -2528,6 +2529,38 @@ namespace
 			sendPos(tx, ty, true);
 			return false;
 		};
+		// someone is on us: fight back, whatever we were doing (but running away)
+		auto attackedBy = [&](int from) {
+			if (from != target && state != Fight && state != Flee && state != Dead)
+			{
+				if (attackers.insert(from).second)
+				{
+					BotLog(charname, st.zone, "action=Attacked by=%s(%d) hp=%d%%", mobs[from].name.c_str(), from, myHp);
+					if (member && grouped)
+						gsay("help");
+				}
+				sit(false);
+				target = from;
+				state = Seek;	// so that the change is logged
+				if (!member && isDanger(from))
+				{
+					// a named far above us: no fight to win, run to the camp (its guards), or
+					// straight away from it when we are already there
+					fleeX = campX; fleeY = campY;
+					if (fabsf(meX - campX) + fabsf(meY - campY) < 40)
+					{
+						float dx = meX - mobs[from].x, dy = meY - mobs[from].y, d = sqrtf(dx * dx + dy * dy) + 0.01f;
+						fleeX = meX + dx / d * 150; fleeY = meY + dy / d * 150;
+					}
+					if (nearZoneLine(fleeX, fleeY)) { fleeX = campX; fleeY = campY; }
+					attack(false);
+					setState(Flee, "attacked by a named");
+				}
+				else
+					setState(Approach, "attacked");
+			}
+		};
+
 		while (NowMs() < deadline && state != Dead)
 		{
 			long tickEnd = NowMs() + 250;
@@ -2877,35 +2910,18 @@ namespace
 							hs.hitsTaken++;
 							lastHitTaken = NowMs();
 							if (dmg > 0) hs.damageTaken += dmg;
-							// someone is on us: fight back, whatever we were doing (but running away)
-							if (from != target && state != Fight && state != Flee && state != Dead)
-							{
-								if (attackers.insert(from).second)
-								{
-									BotLog(charname, st.zone, "action=Attacked by=%s(%d) hp=%d%%", mobs[from].name.c_str(), from, myHp);
-									if (member && grouped)
-										gsay("help");
-								}
-								sit(false);
-								target = from;
-								state = Seek;	// so that the change is logged
-								if (!member && isDanger(from))
-								{
-									// a named far above us: no fight to win, run to the camp (its guards), or
-									// straight away from it when we are already there
-									fleeX = campX; fleeY = campY;
-									if (fabsf(meX - campX) + fabsf(meY - campY) < 40)
-									{
-										float dx = meX - mobs[from].x, dy = meY - mobs[from].y, d = sqrtf(dx * dx + dy * dy) + 0.01f;
-										fleeX = meX + dx / d * 150; fleeY = meY + dy / d * 150;
-									}
-									if (nearZoneLine(fleeX, fleeY)) { fleeX = campX; fleeY = campY; }
-									attack(false);
-									setState(Flee, "attacked by a named");
-								}
-								else
-									setState(Approach, "attacked");
-							}
+							attackedBy(from);
+						}
+					}
+					else if (p->opcode == (int16)0x4620 && p->size >= 34)	// CastOn_Struct: target, source, spell at 32
+					{
+						// a monster's spell on us, resisted or not: a root or a poison does no damage to notice at once
+						int to = b[0] | (b[1] << 8), from = b[4] | (b[5] << 8);
+						if (to == st.myId && from != st.myId && mobs.count(from))
+						{
+							BotLog(charname, st.zone, "action=MobCast by=%s(%d) level=%d spell=%d hp=%d%%", mobs[from].name.c_str(), from, mobs[from].level, b[32] | (b[33] << 8), myHp);
+							lastHitTaken = NowMs();
+							attackedBy(from);
 						}
 					}
 					else if (p->opcode == kDeath && p->size >= 8)
