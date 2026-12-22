@@ -1301,74 +1301,12 @@ namespace
 			}
 		}
 
-		// A fear on ourselves (GM #castspell 304, "Chase the Moon", 6 ticks
-		// at level 1 already): the zone takes control (appearance 14, 102 =
-		// lose control) and gives it back (100) when the fear ends: 4 ticks at most for a player (sooner when
-		// a tick's resist check breaks it), and not at once when no fear point is found (the CI zone has
-		// no map). Meanwhile the zone runs us: our position updates (MobUpdate for our id) move once a
-		// second, though we send none.
-		{
-			int self = st.myId ? st.myId : meId;
-			auto control = [&](const std::vector<Packet*>& g, int value) {
-				for (size_t i = 0; i < g.size(); i++)
-				{
-					const unsigned char* d = g[i]->pBuffer;
-					if (g[i]->opcode == (int16)0xf520 && g[i]->size >= 12 && (d[0] | (d[1] << 8)) == self
-						&& (d[4] | (d[5] << 8)) == 14 && (d[8] | (d[9] << 8)) == value)
-						return true;
-				}
-				return false; };
-			uint16_t aim[2] = { (uint16_t)self, 0 };
-			z.Send(kClientTarget, aim, sizeof(aim));
-			got = z.Poll(500);
-			DeleteAll(got);
-			// The fear can be resisted like any spell: cast again, up to three times.
-			bool feared = false;
-			std::string said;
-			for (int tries = 0; tries < 3 && !feared; tries++)
-			{
-				Say(z, charname, "#castspell 304");
-				got = Collect(z, 10000, [&](const std::vector<Packet*>& g) { return control(g, 102); });
-				feared = control(got, 102);
-				said = LastTexts(got);
-				DeleteAll(got);
-			}
-			if (!feared)
-				Step(false, "fear on a player", "no loss of control after #castspell 304: " + said);
-			else
-			{
-				long start = NowMs();
-				got = Collect(z, 45000, [&](const std::vector<Packet*>& g) { return control(g, 100); });
-				bool back = control(got, 100);
-				long secs = (NowMs() - start) / 1000;
-				int updates = 0;
-				float fx = 0, fy = 0, run = 0;
-				for (size_t i = 0; i < got.size(); i++)
-				{
-					const Packet* p = got[i];
-					if (p->opcode != (int16)0xa120 || p->size < 4)
-						continue;
-					int n = p->pBuffer[0] | (p->pBuffer[1] << 8);
-					for (int k = 0; k < n && 4 + (k + 1) * 15 <= (int)p->size; k++)
-					{
-						const unsigned char* m = p->pBuffer + 4 + k * 15;
-						if ((m[0] | (m[1] << 8)) != self)
-							continue;
-						float y = (short)(m[5] | (m[6] << 8)), x = (short)(m[7] | (m[8] << 8));
-						if (updates++ > 0)
-							run += sqrtf((x - fx) * (x - fx) + (y - fy) * (y - fy));
-						fx = x;
-						fy = y;
-					}
-				}
-				DeleteAll(got);
-				if (back)
-					snprintf(b, sizeof(b), "control lost, run %.0f units by the zone (%d updates), back after %ld s (24 s at most)", run, updates, secs);
-				else
-					snprintf(b, sizeof(b), "control not back after %ld s", secs);
-				Step(back && secs >= 3 && secs <= 32 && updates >= 3 && run >= 20, "fear on a player", b);
-			}
-		}
+		// OP_Death for our id among packets
+		auto diedIn = [](const std::vector<Packet*>& g, int id) {
+			for (size_t i = 0; i < g.size(); i++)
+				if (g[i]->opcode == (int16)0x4a20 && g[i]->size >= 2 && (g[i]->pBuffer[0] | (g[i]->pBuffer[1] << 8)) == id)
+					return true;
+			return false; };
 
 		// A buff lasts what its formula gives at the caster's level (30 ticks a level for Desperate Hope,
 		// 360 at most) and its rune absorbs 200 points, 6 more per level above 16.
@@ -1453,11 +1391,113 @@ namespace
 			Step(casts >= 2, "NPC caster", casts ? b : (wizard ? "no cast: " + said : "not spawned: " + said));
 		}
 
+		// A fear on ourselves (GM #castspell 304, "Chase the Moon", 6 ticks
+		// at level 1 already): the zone takes control (appearance 14, 102 =
+		// lose control) and gives it back (100) when the fear ends: 4 ticks at most for a player (sooner when
+		// a tick's resist check breaks it), and not at once when no fear point is found (the CI zone has
+		// no map). Meanwhile the zone runs us: our position updates (MobUpdate for our id) move once a
+		// second, though we send none. After the checks above: running through the zone can get us killed.
+		bool died = false;
+		{
+			int self = st.myId ? st.myId : meId;
+			auto control = [&](const std::vector<Packet*>& g, int value) {
+				for (size_t i = 0; i < g.size(); i++)
+				{
+					const unsigned char* d = g[i]->pBuffer;
+					if (g[i]->opcode == (int16)0xf520 && g[i]->size >= 12 && (d[0] | (d[1] << 8)) == self
+						&& (d[4] | (d[5] << 8)) == 14 && (d[8] | (d[9] << 8)) == value)
+						return true;
+				}
+				return false; };
+			uint16_t aim[2] = { (uint16_t)self, 0 };
+			z.Send(kClientTarget, aim, sizeof(aim));
+			got = z.Poll(500);
+			DeleteAll(got);
+			// The fear can be resisted like any spell: cast again, up to three times.
+			bool feared = false;
+			std::string said;
+			for (int tries = 0; tries < 3 && !feared; tries++)
+			{
+				Say(z, charname, "#castspell 304");
+				got = Collect(z, 10000, [&](const std::vector<Packet*>& g) { return control(g, 102); });
+				feared = control(got, 102);
+				said = LastTexts(got);
+				DeleteAll(got);
+			}
+			if (!feared)
+				Step(false, "fear on a player", "no loss of control after #castspell 304: " + said);
+			else
+			{
+				long start = NowMs();
+				got = Collect(z, 45000, [&](const std::vector<Packet*>& g) { return control(g, 100); });
+				bool back = control(got, 100);
+				long secs = (NowMs() - start) / 1000;
+				int updates = 0;
+				float fx = 0, fy = 0, run = 0;
+				for (size_t i = 0; i < got.size(); i++)
+				{
+					const Packet* p = got[i];
+					if (p->opcode != (int16)0xa120 || p->size < 4)
+						continue;
+					int n = p->pBuffer[0] | (p->pBuffer[1] << 8);
+					for (int k = 0; k < n && 4 + (k + 1) * 15 <= (int)p->size; k++)
+					{
+						const unsigned char* m = p->pBuffer + 4 + k * 15;
+						if ((m[0] | (m[1] << 8)) != self)
+							continue;
+						float y = (short)(m[5] | (m[6] << 8)), x = (short)(m[7] | (m[8] << 8));
+						if (updates++ > 0)
+							run += sqrtf((x - fx) * (x - fx) + (y - fy) * (y - fy));
+						fx = x;
+						fy = y;
+					}
+				}
+				died = diedIn(got, self);
+				DeleteAll(got);
+				got = z.Poll(500);	// a death fades the fear first
+				died = died || diedIn(got, self);
+				DeleteAll(got);
+				if (back)
+					snprintf(b, sizeof(b), "control lost, run %.0f units by the zone (%d updates), back after %ld s (24 s at most)", run, updates, secs);
+				else
+					snprintf(b, sizeof(b), "control not back after %ld s", secs);
+				Step(back && secs >= 3 && secs <= 32 && updates >= 3 && run >= 20, "fear on a player", b);
+			}
+		}
+
+		// EQBOT_DEATH=1 (the character dies): a heal that lands on a player who has just died, then a tick.
+		// The zone counted a second death, without a killer, and crashed on it.
+		auto deathCheck = [&]() {
+			if (!getenv("EQBOT_DEATH"))
+				return;
+			int self = st.myId ? st.myId : meId;
+			if (!died)
+			{
+				uint16_t aim[2] = { (uint16_t)self, 0 };
+				z.Send(kClientTarget, aim, sizeof(aim));
+				Say(z, charname, "#castspell 982");	// Cazic Touch
+				got = Collect(z, 10000, [&](const std::vector<Packet*>& g) { return diedIn(g, self); });
+				died = diedIn(got, self);
+				DeleteAll(got);
+			}
+			Say(z, charname, "#castspell 941");
+			got = Collect(z, 14000, [](const std::vector<Packet*>&) { return false; });	// two ticks
+			bool again = diedIn(got, self);
+			DeleteAll(got);
+			Say(z, charname, "#loc");
+			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Current Location"); });
+			bool alive = HasText(got, "Current Location");
+			DeleteAll(got);
+			Step(died && !again && alive, "heal on a dead player", !died ? "not killed by #castspell 982"
+				: again ? "died twice" : alive ? "one death, the zone still answers" : "the zone no longer answers");
+		};
+
 		// A quest NPC answers a hail (the zone's Perl quests work).
 		const char* hailName = getenv("EQBOT_HAIL") ? getenv("EQBOT_HAIL") : "Brohan_Ironforge";
 		if (strcmp(hailName, "-") == 0)
 		{
 			printf("[ -- ] %-22s %s\n", "quest hail", "skipped (EQBOT_HAIL=-)");
+			deathCheck();
 			g_spawns = 0;
 			z.Disconnect();
 			return failures ? 1 : 0;
@@ -1498,6 +1538,7 @@ namespace
 			DeleteAll(got);
 		}
 
+		deathCheck();
 		g_spawns = 0;
 		z.Disconnect();
 		return failures ? 1 : 0;

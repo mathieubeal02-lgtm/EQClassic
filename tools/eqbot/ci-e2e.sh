@@ -104,7 +104,7 @@ echo "-- in-zone scenarios (GM commands, items; no quest pack here, so no hail)"
 db eqclassic -e "UPDATE account SET status = 255 WHERE lsaccount_id = (SELECT id FROM login_accounts WHERE name = '$LS_USER');"
 db eqclassic -e "SELECT id, name, lsaccount_id, status FROM account;"
 sleep 5
-EQBOT_HAIL=- "$EQBOT" test 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
+EQBOT_HAIL=- EQBOT_DEATH=1 "$EQBOT" test 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
 echo "-- position kept when the link drops without camping"
 sleep 5
 EQBOT_MOVE=30 "$EQBOT" play 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR" | tee logs/eqbot-move.log

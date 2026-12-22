@@ -202,6 +202,9 @@ void Client::Heal()
 
 void Client::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_skill)
 {
+	if(IsDead())
+		return;
+
 	//Yeahlight: PC is invulnerable
 	if(IsInvulnerable())
 	{
@@ -355,7 +358,7 @@ void Client::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_sk
 		{
 			if(spells_handler.GetSpellPtr(spell_id)->GetSpellTargetType() == ST_Tap)
 			{
-				attacker->SetHP(GetHP() + damage);
+				attacker->SetHP(attacker->GetHP() + damage);
 			}
 		}
 	}
@@ -366,10 +369,10 @@ void Client::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_sk
 void Client::Death(Mob* attacker, sint32 damage, int16 spell, int8 attack_skill)
 {
 	//Yeahlight: Added to avoid multiple deaths from a double, triple or quad attack
-	if(GetHP() == -123456789)
+	if(IsDead())
 		return;
 
-	SetHP(-123456789);
+	SetHP(DEAD_HP);
 	entity_list.RemoveFromTargets(this);
 
 	zonesummon_x = -3;
@@ -411,7 +414,7 @@ void Client::Death(Mob* attacker, sint32 damage, int16 spell, int8 attack_skill)
 
 	// Harakiri event for slaying a player
 	#ifdef EMBPERL
-	if (attacker->IsNPC())
+	if (attacker && attacker->IsNPC())
 			perlParser->Event(EVENT_SLAY, attacker->GetNPCTypeID(), 0, attacker->CastToNPC(), this);
 	#endif
 }
@@ -420,10 +423,10 @@ void Client::Death(Mob* attacker, sint32 damage, int16 spell, int8 attack_skill)
 void Client::ProcessOP_Death(APPLAYER *app)
 {
 	//Yeahlight: Added to avoid multiple deaths from a double, triple or quad attack
-	if(GetHP() == -123456789)
+	if(IsDead())
 		return;
 
-	SetHP(-123456789);
+	SetHP(DEAD_HP);
 	entity_list.RemoveFromTargets(this);
 
 	zonesummon_x = -3;
@@ -1128,7 +1131,7 @@ void NPC::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_skill
 	}
 	else if(attack_skill == 0xFF)
 	{
-		if(spell_id != 0xFFFF && spell_id != 0)
+		if(spell_id != 0xFFFF && spell_id != 0 && attacker)
 		{
 			if(spells_handler.GetSpellPtr(spell_id)->GetSpellTargetType() == ST_Tap)
 			{
@@ -1530,6 +1533,11 @@ sint32 Mob::AbsorbWithRunes(sint32 damage, int16 spell_id)
 void Mob::ChangeHP(Mob* changer, sint32 amount, int16 spell_id)
 {
 	if (IsCorpse())
+	{
+		return;
+	}
+	// a heal that lands on a player who has just died
+	if (IsClient() && CastToClient()->IsDead())
 	{
 		return;
 	}
