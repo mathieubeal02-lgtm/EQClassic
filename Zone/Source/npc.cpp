@@ -1156,9 +1156,9 @@ void NPC::MoveTowards(float x, float y, float d)
 			float new_z = 0;
 			//Yeahlight: Roamers are given such a large z-axis offset due to the randomness of the terrain for zone wide roamers
 			if(this->onRoamPath)
-				new_z = FindGroundZ(new_x, new_y, 150);
+				new_z = GroundZOr(new_x, new_y, 150, old_z);
 			else
-				new_z = FindGroundZ(new_x, new_y, 6);
+				new_z = GroundZOr(new_x, new_y, 6, old_z);
 			//Yeahlight: If we cannot see our new location from our old, then we are dealing with a bogus z-axis value and need to derive a reliable position from interpolation
 			if(CheckCoordLos(old_x, old_y, old_z + 3, new_x, new_y, new_z + 3) == false)
 			{
@@ -1212,10 +1212,10 @@ void NPC::MoveTowards(float x, float y, float d)
 				{
 					float test1, test2, test3, test4;
 					//Yeahlight: Grab a sample from each cardinal direction with respect to the mob's heading
-					test1 = FindGroundZ(new_x + x_step, new_y + y_step, 5);
-					test2 = FindGroundZ(new_x + x_step, new_y - y_step, 5);
-					test3 = FindGroundZ(new_x - x_step, new_y + y_step, 5);
-					test4 = FindGroundZ(new_x - x_step, new_y - y_step, 5);
+					test1 = GroundZOr(new_x + x_step, new_y + y_step, 5, old_z);
+					test2 = GroundZOr(new_x + x_step, new_y - y_step, 5, old_z);
+					test3 = GroundZOr(new_x - x_step, new_y + y_step, 5, old_z);
+					test4 = GroundZOr(new_x - x_step, new_y - y_step, 5, old_z);
 					float average = (test1 + test2 + test3 + test4) / 4.0;
 					if(CheckCoordLos(old_x, old_y, old_z, new_x, new_y, average))
 						NPC::z_pos = average;
@@ -1247,7 +1247,7 @@ void NPC::MoveTowards(float x, float y, float d)
 		{
 			//Yeahlight: If the NPC's destination is far away, update the z-axis where they stand so ramps and hills do not affect the NPC's vertical positioning
 			if(fdistance(x_pos, y_pos, x, y) > 75 || abs(z_pos - (myPathNode->z - 3.7)) > 5)
-				z_pos = FindGroundZ(x_pos, y_pos, 6);
+				z_pos = GroundZOr(x_pos, y_pos, 6, z_pos);
 		}
 	}
 }
@@ -2379,7 +2379,7 @@ void NPC::CheckMyRoamStatus()
 				if(roamRange == ZONE_WIDE_ROAM || fdistance(tempX, tempY, GetX(), GetY() >= (roamRange/3.0)))
 				{
 					//Yeahlight: Old location has elevated LoS to new location
-					if(CheckCoordLos(tempX, tempY, tempZ + 5, GetX(), GetY(), GetZ() + 75))
+					if(tempZ != -999999 && CheckCoordLos(tempX, tempY, tempZ + 5, GetX(), GetY(), GetZ() + 75))
 					{
 						permit = true;
 					}
@@ -2927,7 +2927,7 @@ void NPC::CheckMyLosStatus(bool debugFlag)
 				SetDestination(target->GetX(), target->GetY(), target->GetZ());
 				StartWalking();
 				walking_timer->Trigger();
-				this->z_pos = FindGroundZ(GetX(), GetY(), 6);
+				this->z_pos = GroundZOr(GetX(), GetY(), 6, this->z_pos);
 				this->SendPosUpdate(false, NPC_UPDATE_RANGE, false);
 			}
 		}
@@ -3409,7 +3409,7 @@ void NPC::CheckMyEngagedStatus(bool debugFlag)
 							this->onPath = false;
 							StartWalking();
 							walking_timer->Trigger();
-							this->z_pos = FindGroundZ(GetX(), GetY(), 6);
+							this->z_pos = GroundZOr(GetX(), GetY(), 6, this->z_pos);
 							SendPosUpdate(false, NPC_UPDATE_RANGE, false);
 						}
 					}

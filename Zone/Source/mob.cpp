@@ -1715,6 +1715,14 @@ float Mob::FindGroundZ(float new_x, float new_y, float z_offset)
 	return ret;
 }
 
+// The ground at a spot, or `otherwise` where the map has none (inside the rock of a dungeon, past the
+// edge of the zone). FindGroundZ says -999999 there, which is no height to give an NPC.
+float Mob::GroundZOr(float new_x, float new_y, float z_offset, float otherwise)
+{
+	float ground = FindGroundZ(new_x, new_y, z_offset);
+	return ground == -999999 ? otherwise : ground;
+}
+
 float Mob::FindGroundZWithZ(float new_x, float new_y, float new_z, float z_offset)
 {
 	float ret = -999999;
@@ -1740,6 +1748,11 @@ float Mob::FindGroundZWithZ(float new_x, float new_y, float new_z, float z_offse
 }
 
 bool Map::LineIntersectsZoneNoZLeaps(VERTEX start, VERTEX end, float step_mag, VERTEX *result, FACE **on) {
+	// A line this long crosses no zone. One end was once an NPC left at -999999 for want of ground: a
+	// million steps, with a search for the ground at each, and again two seconds later: the zone froze.
+	if (fabs(end.x - start.x) + fabs(end.y - start.y) + fabs(end.z - start.z) > 50000)
+		return(true);
+
 	float z = -999999;
 	VERTEX step;
 	VERTEX cur;
@@ -2221,7 +2234,7 @@ Node* Mob::findClosestNode(Mob* mob, bool parse)
 	float y = mob->GetY();
 	float z = mob->GetZ();
 	if(this->IsClient())
-		z = FindGroundZ(x, y, 2);
+		z = GroundZOr(x, y, 2, z);
 	int16 distanceFromCenter = sqrt((float)(pow(x - 0, 2) + pow(y - 0, 2) + pow(z - 0, 2)));
 	int aid = 0;
 	int deviation = 0;
