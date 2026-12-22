@@ -2569,7 +2569,8 @@ namespace
 		};
 		// someone is on us: fight back, whatever we were doing (but running away)
 		auto attackedBy = [&](int from) {
-			if (from != target && state != Fight && state != Flee && state != Dead)
+			// (resting, what we ran from is still our target: it caught up)
+			if ((from != target || state == Rest) && state != Fight && state != Flee && state != Dead)
 			{
 				if (attackers.insert(from).second)
 				{
