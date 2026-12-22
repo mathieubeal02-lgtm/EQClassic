@@ -47,6 +47,18 @@ def main():
     check(w.step_for(bot).zone == 'feerrott' and w.step_for(bot).town == '', 'ladder: level 9 moves to the Feerrott')
     bot.level = 40
     check(w.step_for(bot).zone == 'feerrott', 'ladder: past the last step, the last zone')
+    # read_log: a bot that left during a trip to town is in town, with the level of its last zone-in
+    with tempfile.TemporaryDirectory() as d:
+        w.logs = d
+        zone_in = 't=1 bot=Botaa zone=innothule action=EnterZone id=5 level=6 npcs=1\n'
+        to_town = 't=2 bot=Botaa zone=grobb action=Zoned from=innothule to=grobb ms=9 pos=1,2\n'
+        back = 't=3 bot=Botaa zone=innothule action=Zoned from=grobb to=innothule ms=9 pos=1,2\n'
+        for text, zone, what in ((zone_in + to_town, 'grobb', 'left in town'), (zone_in + to_town + back, 'innothule', 'back from town'),
+                                 (to_town + zone_in, 'innothule', 'hunting'), (zone_in + 't=2 bot=Botaa zone=- action=Zoned result=failed from=innothule to=grobb landed=\n', 'innothule', 'did not get there')):
+            with open(os.path.join(d, 'Botaa.log'), 'w') as f:
+                f.write(text)
+            w.read_log(bot)
+            check(bot.zone == zone and bot.level == 6, 'read_log: %s (%s, level %d)' % (what, bot.zone, bot.level))
     # send_home: the bots playing are asked to leave, and one that does not is made to
     with tempfile.TemporaryDirectory() as d:
         for name, on_term in (('polite', 'exit 0'), ('deaf', '')):

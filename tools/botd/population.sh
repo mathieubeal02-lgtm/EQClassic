@@ -19,6 +19,7 @@ export BOTD_LOGS=$LOGS
 
 running() { [ -s "$PIDFILE" ] && tr '\0' ' ' 2>/dev/null < "/proc/$(cat "$PIDFILE")/cmdline" | grep -q 'population[.]sh run'; }
 ini() { sed -n "s/^$1 *= *//p" "$INI" | head -1; }
+TZ_=$([ -s "$INI" ] && ini timezone); [ -n "$TZ_" ] && export TZ=$TZ_	# the hours of the curve (a server is often on UTC)
 eqbot() { realpath "$(ini eqbot)"; }
 bots() { local e; e=$(eqbot); for p in $(pgrep -x eqbot); do [ "$(readlink "/proc/$p/exe")" = "$e" ] && echo "$p"; done; }	# ours only
 
@@ -46,7 +47,7 @@ trim() {
   for f in "$LOGS"/*.log "$LOGS"/*.out logs/*.log; do
     [ "$(stat -c %s "$f" 2>/dev/null || echo 0)" -gt 8000000 ] || continue
     tail -c 2000000 "$f" > "$f.old"
-    grep -a 'action=EnterZone' "$f.old" | tail -1 > "$LOGS/last"	# where the bot is: world.py reads it at its start
+    awk '/action=EnterZone/{s=$0} /action=Zoned from/{s=s"\n"$0} END{if(s)print s}' "$f.old" > "$LOGS/last"	# where the bot is: world.py reads it at its start
     cat "$LOGS/last" > "$f"	# (the writers append)
   done
 }

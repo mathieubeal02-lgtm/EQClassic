@@ -10,7 +10,9 @@ logs = logs/world
 # a session lasts between these many minutes, then the bot is away 10 to 120 minutes
 session_minutes = 40-120
 tick_seconds = 30
-# the share of the bots online at each hour, 00 to 23 (local time): a few at night, all of them at 19-20 h
+# the share of the bots online at each hour, 00 to 23: a few at night, all of them at 19-20 h.
+# population.sh reads the hours in this time zone (without it, the machine's)
+timezone = Europe/Paris
 curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.40 0.45 0.50 0.60 0.80 1.00 1.00 0.90 0.60 0.30
 
 # The zones a bot climbs, in order: <zone> = <levels> <town next door or -> <merchant to try first or ->

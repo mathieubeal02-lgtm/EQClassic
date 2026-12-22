@@ -130,7 +130,8 @@ class World:
             self.out.flush()
 
     def read_log(self, bot):
-        """The zone and level of the bot's last zone-in, from its log."""
+        """The zone and level of the bot's last zone-in, from its log; the zone it walked to since, if any (asked
+        to leave during a trip to town, it stays there)."""
         try:
             text = open(os.path.join(self.logs, bot.name + '.log'), errors='replace').read()
         except OSError:
@@ -138,6 +139,9 @@ class World:
         m = re.findall(r'bot=\S+ zone=(\S+) action=EnterZone .*?level=(\d+)', text)
         if m:
             bot.zone, bot.level = m[-1][0], int(m[-1][1])
+        z = re.findall(r'action=(?:Zoned from=\S+ to=(\S+)|EnterZone)', text)
+        if z and z[-1]:
+            bot.zone = z[-1]
 
     def step_for(self, bot):
         """The ladder step the bot should hunt in: the first whose top level it has not passed."""

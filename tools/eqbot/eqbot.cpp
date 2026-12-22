@@ -2184,6 +2184,14 @@ namespace
 	// one kills it.
 	volatile sig_atomic_t g_leave = 0;
 	void OnTerm(int) { g_leave = 1; }
+	void HearTerm()
+	{
+		struct sigaction leave;
+		memset(&leave, 0, sizeof(leave));
+		leave.sa_handler = OnTerm;
+		leave.sa_flags = SA_RESETHAND;
+		sigaction(SIGTERM, &leave, 0);
+	}
 
 	// One life: from zone-in to death or the deadline. Returns false when the login failed.
 	bool HuntLife(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname,
@@ -3632,11 +3640,7 @@ namespace
 	int Hunt(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname, int seconds)
 	{
 		long start = NowMs(), deadline = start + seconds * 1000L;
-		struct sigaction leave;
-		memset(&leave, 0, sizeof(leave));
-		leave.sa_handler = OnTerm;
-		leave.sa_flags = SA_RESETHAND;
-		sigaction(SIGTERM, &leave, 0);
+		HearTerm();
 		HuntStats hs;
 		int lives = 0;
 		std::vector<long> deaths;
@@ -3842,6 +3846,7 @@ namespace
 			if (b == std::string::npos) b = route.size();
 			if (b > a) legs.push_back(route.substr(a, b - a));
 		}
+		HearTerm();
 		EqSession* z = new EqSession();
 		ZoneState st;
 		if (!EnterZone(host, user, pass, charname, *z, st)) { BotLog(charname, "-", "action=Login result=failed"); return 1; }
@@ -3858,7 +3863,7 @@ namespace
 	               EqSession*& z, ZoneState& st, const std::vector<std::string>& legs, const std::vector<ZoneLine>& lines)
 	{
 		int ok = 0;
-		for (size_t leg = 0; leg < legs.size(); leg++)
+		for (size_t leg = 0; leg < legs.size() && !g_leave; leg++)
 		{
 			const std::string& to = legs[leg];
 			std::vector<unsigned char> pp = DecodeProfile(st.profile);
@@ -3895,7 +3900,7 @@ namespace
 			if (!getenv("EQBOT_NOPATH"))	// turns alone get lost on a long road: without paths, straight as before
 				LoadZoneMap(map, st.zone);
 			float feet = map.Feet(meX, meY, meZ, zAbove);
-			while (NowMs() - start < 600000 && confirmed.empty() && !killed)
+			while (NowMs() - start < 600000 && confirmed.empty() && !killed && !(g_leave && !teleported))	// (asked to leave between two zones: arrive first)
 			{
 				// the whole quarter second, not until the first packet: a position sent per packet received, with two
 				// bots on the road, was a loop between them (each position is relayed to the other) that reached
@@ -3989,7 +3994,7 @@ namespace
 				break;	// the zone sends the dead to their bind point: not a leg done
 			if (confirmed.empty())
 			{
-				BotLog(charname, st.zone, "action=Travel result=timeout to=%s pos=%.0f,%.0f", to.c_str(), meX, meY);
+				BotLog(charname, st.zone, "action=Travel result=%s to=%s pos=%.0f,%.0f", g_leave ? "leaving" : "timeout", to.c_str(), meX, meY);
 				break;
 			}
 			// back to World with the ticket, into the new zone
@@ -4029,12 +4034,12 @@ namespace
 		EqSession* z = new EqSession();
 		ZoneState st;
 		bool in = false;
-		for (int attempt = 0; attempt < 8 && !in; attempt++)
+		for (int attempt = 0; attempt < 8 && !in && !g_leave; attempt++)
 		{
 			if (attempt)	// World refuses a login for about a minute after the last one ended
 			{
 				long until = NowMs() + 15000;
-				while (NowMs() < until) { struct timeval tv = { 0, 200000 }; select(0, 0, 0, 0, &tv); }
+				while (NowMs() < until && !g_leave) { struct timeval tv = { 0, 200000 }; select(0, 0, 0, 0, &tv); }
 				delete z;
 				z = new EqSession();
 				st = ZoneState();
@@ -4103,14 +4108,14 @@ namespace
 		float feet = map.Feet(meX, meY, meZ, zAbove);
 		int sold = 0, visited = 0;
 		bool didSell = toSell.empty();
-		for (size_t m = 0; m < merchants.size() && visited < 6 && !(didSell && haveFood && haveDrink); m++)
+		for (size_t m = 0; m < merchants.size() && visited < 6 && !(didSell && haveFood && haveDrink) && !g_leave; m++)
 		{
 			const SpawnInfo& mer = merchants[m];
 			visited++;
 			long last = NowMs(), walkStart = last;
 			int throughs = 0;	// steps that went through something (a wall, a counter)
 			walker.Reset();
-			while (NowMs() - walkStart < 240000)	// to it (round what stands in the way, with a map), 20 units a second, stop 4 away
+			while (NowMs() - walkStart < 240000 && !g_leave)	// to it (round what stands in the way, with a map), 20 units a second, stop 4 away
 			{
 				{ std::vector<Packet*> g = z->PollFor(250); DeleteAll(g); }	// the whole time, as on the road
 				long now = NowMs();
@@ -4134,6 +4139,8 @@ namespace
 			}
 			BotLog(charname, st.zone, "action=TownWalk merchant=%s secs=%ld through=%d map=%d", mer.name.c_str(), (NowMs() - walkStart) / 1000, throughs, map.Loaded() ? 1 : 0);
 			send(false, mer.x, mer.y);
+			if (g_leave)
+				break;
 			uint16_t aim[2] = { (uint16_t)mer.id, 0 };
 			z->Send(kClientTarget, aim, sizeof(aim));
 			unsigned char click[16];	// OP_ShopRequest: Merchant_Click_Struct (entity id, player id, 4 bytes, price multiplier)
@@ -4264,15 +4271,17 @@ namespace
 		z = new EqSession();
 		st = ZoneState();
 		in = false;
-		for (int attempt = 0; attempt < 8 && !in; attempt++)
+		for (int attempt = 0; attempt < 8 && !in && !g_leave; attempt++)
 		{
 			long until = NowMs() + 15000;
-			while (NowMs() < until) { struct timeval tv = { 0, 200000 }; select(0, 0, 0, 0, &tv); }
+			while (NowMs() < until && !g_leave) { struct timeval tv = { 0, 200000 }; select(0, 0, 0, 0, &tv); }
+			if (g_leave)
+				break;	// asked to leave: the next login starts here, in town (world.py walks it back)
 			if (attempt) { delete z; z = new EqSession(); st = ZoneState(); }
 			in = EnterZone(host, user, pass, charname, *z, st);
 		}
 		bool ok = in && TravelLegs(host, user, pass, charname, z, st, back, lines) == 1;
-		BotLog(charname, st.zone, "action=TownBack result=%s zone=%s", ok ? "ok" : "failed", st.zone.c_str());
+		BotLog(charname, st.zone, "action=TownBack result=%s zone=%s", ok ? "ok" : g_leave ? "leaving" : "failed", st.zone.empty() ? town.c_str() : st.zone.c_str());
 		if (in) z->Disconnect();
 		delete z;
 		return ok;
