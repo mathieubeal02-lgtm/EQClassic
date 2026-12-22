@@ -87,6 +87,7 @@ lines (at most one per kind and bot per minute, with the repeats it stood for):
 | `npc_data` | an NPC sent with size -1 (1339 `npc_types` rows: probably the import's "race default") |
 | `exp_missing` | the bot's own kill of a non-green NPC gave no experience within 5 s |
 | `consider_timeout` | `/consider` got no answer |
+| `packet_flood` | one opcode about one spawn, more than 100 times in a second (`opcode=`, `per_s=`, `target=`): something sends in a loop, the zone or another bot |
 | `no_hit` | 30 s of melee without a hit (with the zone's "too far" / "can't see" counts) |
 | `cast_refused` | five refused spells in a row |
 | `unreachable` | a target not reached in 60 s (pathing) |
