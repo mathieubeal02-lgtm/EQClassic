@@ -60,6 +60,19 @@ void Mob::SpellEffect(Mob* caster, Spell* spell, int8 caster_level, bool partial
 		switch(effect_id)
 		{
 			case SE_CurrentHP:
+				// With a duration it works on the ticks only (DoHPRegen, DoBuffTic), not when it lands: a
+				// poison did its damage once too often. It still counts as an attack.
+				if(spell->IsBuffSpell())
+				{
+					if(amount < 0 && this->IsNPC() && caster != this)
+					{
+						this->CastToNPC()->SetHitOnceOrMore(true);
+						this->CastToNPC()->AddToHateList(caster, 0, -amount);
+					}
+					else if(amount < 0 && this->IsClient() && caster != this)
+						this->CastToClient()->CancelAllInvisibility();
+					break;
+				}
 			case SE_CurrentHPOnce:
 			{
 				sint32 OldHP = this->GetHP();

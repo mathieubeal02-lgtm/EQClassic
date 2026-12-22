@@ -431,8 +431,6 @@ void Mob::DoBuffTic(Spell* spell, int32 ticsremaining, int8 caster_level, Mob* c
 	if (spell->GetSpellID() == 0xFFFF)
 		return;
 
-	bool debugFlag = true;
-
 	for (int i=0; i < 12; i++)
 	{
 		TSpellEffect effect_id	= spell->GetSpellEffectID(i);
@@ -461,8 +459,10 @@ void Mob::DoBuffTic(Spell* spell, int32 ticsremaining, int8 caster_level, Mob* c
 					if(this->IsNPC() && caster)
 						this->CastToNPC()->AddToHateList(caster, abs(amount), abs(amount));
 					//Yeahlight: Keep in mind, classic did NOT have DoT messages
-					if(debugFlag)
-						entity_list.MessageClose(this, false, DEFAULT_MESSAGE_RANGE, LIGHTEN_BLUE, "Debug: %s was hit by \"%s\" spell for %d points of damage.", this->GetName(), spell->GetSpellName(), abs(amount));
+					if(this->IsClient() && this->CastToClient()->GetDebugMe())
+						this->Message(LIGHTEN_BLUE, "Debug: %s was hit by \"%s\" spell for %d points of damage.", this->GetName(), spell->GetSpellName(), abs(amount));
+					if(caster && caster != this && caster->IsClient() && caster->CastToClient()->GetDebugMe())
+						caster->Message(LIGHTEN_BLUE, "Debug: %s was hit by \"%s\" spell for %d points of damage.", this->GetName(), spell->GetSpellName(), abs(amount));
 				}
 				CAST_CLIENT_DEBUG_PTR(this)->Log(CP_SPELL, "Mob::DoBuffTic(): Effect #%i: Adding hp regeneration by %+i.", i, amount);
 				break;

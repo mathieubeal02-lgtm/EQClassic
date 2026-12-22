@@ -781,8 +781,9 @@ void NPC::Attack(Mob* other, int Hand, bool procEligible, bool riposte)	 // Kaiy
 					hasRampaged = true;
 					Mob* rampageTarget = 0;
 					int16 counter = 0;
-					if(debugFlag)
-						entity_list.MessageClose(this, true, DEFAULT_COMBAT_MESSAGE_RANGE, GREY3, "Debug: Evaluating the following entities on rampage list...");
+					bool debugRampage = other->IsClient() && other->CastToClient()->GetDebugMe();
+					if(debugRampage)
+						other->Message(GREY3, "Debug: Evaluating the following entities on rampage list...");
 					//Yeahlight: Iterate through the rampage list until a legit target is found
 					do
 					{
@@ -790,8 +791,8 @@ void NPC::Attack(Mob* other, int Hand, bool procEligible, bool riposte)	 // Kaiy
 						counter++;
 						if(rampageTarget)
 						{
-							if(debugFlag)
-								entity_list.MessageClose(this, true, DEFAULT_COMBAT_MESSAGE_RANGE, GREY3, "            %s", rampageTarget->GetName());
+							if(debugRampage)
+								other->Message(GREY3, "            %s", rampageTarget->GetName());
 							//Yeahlight: The current mob tanking (other) may not be the target of the rampage
 							if(rampageTarget == other)
 								rampageTarget = 0;
@@ -801,8 +802,8 @@ void NPC::Attack(Mob* other, int Hand, bool procEligible, bool riposte)	 // Kaiy
 							//Yeahlight: If the target is out of range, move on to the next in the list
 							else if(fdistance(GetX(), GetY(), rampageTarget->GetX(), rampageTarget->GetY()) > 200)
 								rampageTarget = 0;
-							else if(debugFlag)
-								entity_list.MessageClose(this, true, DEFAULT_COMBAT_MESSAGE_RANGE, GREY3, "Debug: Chosen rampage target: %s", rampageTarget->GetName());
+							else if(debugRampage)
+								other->Message(GREY3, "Debug: Chosen rampage target: %s", rampageTarget->GetName());
 						}
 						//Yeahlight: Zone freeze debug
 						if(ZONE_FREEZE_DEBUG && rand()%ZONE_FREEZE_DEBUG == 1)
