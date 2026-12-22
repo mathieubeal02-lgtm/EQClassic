@@ -12,7 +12,7 @@ town (milestone 5).
 world.ini (see world.ini.example):
     [world]   bots, first, host, password, eqbot, logs, session_minutes = MIN-MAX, tick_seconds,
               curve = 24 numbers, the share of the bots online at each hour (local time)
-    [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or ->
+    [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or -> [camp x,y,z]
               in the order the bots climb it; they start in the first zone
 
 It never touches the database (setup-accounts.sh places the bots before the first run) and never
@@ -84,13 +84,14 @@ class Step:
         self.zone, self.min, self.max = zone, int(lo), int(hi)
         self.town = f[1] if len(f) > 1 and f[1] != '-' else ''
         self.npc = f[2] if len(f) > 2 and f[2] != '-' else ''
+        self.camp = f[3] if len(f) > 3 and f[3] != '-' else ''
 
 
 class Bot:
     def __init__(self, index, zone):
         self.index, self.name, self.account = index, bot_name(index), 'bot_%03d' % index
         self.zone, self.level = zone, 1
-        self.proc, self.until, self.back_at, self.sessions = None, 0, 0, 0
+        self.proc, self.until, self.back_at, self.sessions, self.strayed = None, 0, 0, 0, 0
 
 
 class World:
@@ -168,7 +169,8 @@ class World:
             bot.proc = True
             bot.zone = step.zone
             return
-        env = dict(os.environ, EQBOT_LFG='1')
+        # its camp: a point of the ladder, or where the bot is bound. Awake in another zone, it stops (code 3)
+        env = dict(os.environ, EQBOT_LFG='1', EQBOT_CAMP=step.zone + (':' + step.camp if step.camp else ''))
         if step.town:
             env['EQBOT_TOWN'] = step.town
         if step.npc:
@@ -190,11 +192,16 @@ class World:
             done = now >= b.until if self.dry else b.proc.poll() is not None
             if not done:
                 continue
+            elsewhere = not self.dry and b.proc.returncode == 3
             b.proc = None
             if not self.dry:
                 self.read_log(b)
             # away for a while: a short break more often than a long one
             away = random.choice([10, 20, 30, 60, 120])
+            # died and bound in another zone: back at once (World refuses a login for a minute), three times at most
+            b.strayed = b.strayed + 1 if elsewhere else 0
+            if 0 < b.strayed <= 3:
+                away = 1
             b.back_at = now + away * 60
             self.say(now, 'End', bot=b.name, zone=b.zone, level=b.level, sessions=b.sessions, away=away)
 

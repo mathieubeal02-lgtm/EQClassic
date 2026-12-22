@@ -15,8 +15,9 @@ tick_seconds = 30
 timezone = Europe/Paris
 curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.40 0.45 0.50 0.60 0.80 1.00 1.00 0.90 0.60 0.30
 
-# The zones a bot climbs, in order: <zone> = <levels> <town next door or -> <merchant to try first or ->
+# The zones a bot climbs, in order: <zone> = <levels> <town next door or -> <merchant to try first or -> [camp x,y,z]
+# (the camp: what it hunts around; without it, where the bot is bound)
 # (trolls: Innothule, then the Feerrott; Grobb sells bread and milk to both)
 [ladder]
 innothule = 1-7 grobb Ootok
-feerrott = 8-14 - -
+feerrott = 8-14 - - -3096,-1053,-9

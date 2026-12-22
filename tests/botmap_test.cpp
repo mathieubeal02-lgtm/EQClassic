@@ -142,6 +142,22 @@ int main()
 		through += solid.Walk(dungeon, x, y, feet, 50, 0, 7.5f, steps * 250L, 0).through;
 	EXPECT(BotMap::Dist(x, y, 50, 0) <= 1 && through == 0);
 
+	// a zone line on the way: round it, never in it; and out of it for who stands inside
+	map.lines.push_back(BotMap::Line{ 70, 0, 12 });
+	EXPECT(!map.Walkable(30, 0, 0, 110, 0, BotWalker::kStepUp, BotWalker::kEye, z));
+	EXPECT(map.Walkable(70, 0, 0, 110, 0, BotWalker::kStepUp, BotWalker::kEye, z));
+	std::vector<std::pair<float, float> > round = map.Path(30, 0, 0, 110, 0, 0, BotWalker::kStepUp, BotWalker::kEye, 30000, BotMap::kGrid);
+	EXPECT(!round.empty());
+	x = 30; y = 0; feet = 0;
+	BotWalker careful;
+	bool crossed = false;
+	for (steps = 0; steps < 60 && BotMap::Dist(x, y, 110, 0) > 1; steps++)
+	{
+		careful.Walk(map, x, y, feet, 110, 0, 5, steps * 250L);
+		crossed = crossed || map.InLine(x, y);
+	}
+	EXPECT(BotMap::Dist(x, y, 110, 0) <= 1 && !crossed);
+
 	if (failures)
 		printf("%d failure(s)\n", failures);
 	else

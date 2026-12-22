@@ -1935,6 +1935,9 @@ namespace
 		bool campSet;	// the camp is where the first life began: the bot goes back there after a death
 		float campX, campY, campZ;
 		std::set<std::string> emptiedCorpses;	// our own corpses already looted
+		std::map<std::string, int> corpseItems;	// what each of our corpses holds: the one with our equipment first
+		std::string campZone;	// the zone of the camp: a bot that wakes up in another one stops there (world.py walks it back)
+		bool elsewhere = false;
 		std::vector<std::pair<float, float> > zoneLines;	// where the zone tried to send us elsewhere
 		bool sayDeath;	// died: say so to the group once back
 		std::map<int, int> corpseFood, corpseDrink;	// the food and drink left on our last corpse that had some
@@ -2180,6 +2183,25 @@ namespace
 		return (n.compare(0, 2, "a_") == 0 || n.compare(0, 3, "an_") == 0) && !IsTownsfolkName(n);
 	}
 
+	struct ZoneLine { std::string zone, target; float x, y, z, range, minv, maxv; int mode; };
+
+	std::vector<ZoneLine> LoadZoneLines(const std::string& path)
+	{
+		std::vector<ZoneLine> out;
+		FILE* f = fopen(path.c_str(), "r");
+		if (!f) return out;
+		char zone[64], target[64];
+		ZoneLine l;
+		while (fscanf(f, "%63s %f %f %f %f %d %f %f %63s", zone, &l.x, &l.y, &l.z, &l.range, &l.mode, &l.minv, &l.maxv, target) == 9)
+		{
+			l.zone = zone;
+			l.target = target;
+			out.push_back(l);
+		}
+		fclose(f);
+		return out;
+	}
+
 	// TERM: the hunter logs out where it stands, as a player closing the game, and says its totals. A second
 	// one kills it.
 	volatile sig_atomic_t g_leave = 0;
@@ -2209,7 +2231,28 @@ namespace
 		std::vector<unsigned char> pp = DecodeProfile(st.profile);
 		float meX = 0, meY = 0, meZ = 0;
 		if (pp.size() >= 2420) { memcpy(&meY, &pp[2408], 4); memcpy(&meX, &pp[2412], 4); memcpy(&meZ, &pp[2416], 4); }
-		if (!hs.campSet) { hs.campX = meX; hs.campY = meY; hs.campZ = meZ; hs.campSet = true; }
+		if (!hs.campSet)
+		{
+			// the camp: EQBOT_CAMP (<zone> or <zone>:x,y,z), else where we are bound when it is this zone, else
+			// here. Not simply where the session began: a permanent bot begins where the last one ended, and its
+			// camp went from place to place, across the zone from the guards and the merchants.
+			hs.campX = meX; hs.campY = meY; hs.campZ = meZ; hs.campSet = true;
+			hs.campZone = st.zone;
+			if (pp.size() >= 3876 && std::string((const char*)&pp[2844], strnlen((const char*)&pp[2844], 20)) == st.zone)
+			{
+				float b[3];
+				memcpy(&b[0], &pp[3832], 4); memcpy(&b[1], &pp[3852], 4); memcpy(&b[2], &pp[3872], 4);	// y, x, z
+				if (b[0] || b[1]) { hs.campX = b[1]; hs.campY = b[0]; hs.campZ = b[2]; }
+			}
+			if (const char* camp = getenv("EQBOT_CAMP"))
+			{
+				char zone[32] = "";
+				float x, y, z;
+				int n = sscanf(camp, "%31[^:]:%f,%f,%f", zone, &x, &y, &z);
+				if (n >= 1) hs.campZone = zone;
+				if (n == 4) { hs.campX = x; hs.campY = y; hs.campZ = z; }
+			}
+		}
 		const float campX = hs.campX, campY = hs.campY, campZ = hs.campZ, campRadius = 800;
 		float roamX = campX, roamY = campY;
 		int myLevel = pp.size() > 60 ? pp[60] : 1;
@@ -2287,6 +2330,15 @@ namespace
 		};
 		BotLog(charname, st.zone, "action=EnterZone id=%d level=%d npcs=%d corpses=%d items=%d camp=%.0f,%.0f,%.0f", st.myId, myLevel, (int)mobs.size(),
 		       (int)myCorpses.size(), (int)InventoryItems(st.inventory).size(), campX, campY, campZ);
+		if (st.zone != hs.campZone)
+		{
+			// dead and bound in another zone, or a trip to town that went wrong
+			BotLog(charname, st.zone, "action=Elsewhere camp=%s", hs.campZone.c_str());
+			hs.elsewhere = true;
+			z.Disconnect();
+			return true;
+		}
+		int carried = (int)InventoryItems(st.inventory).size();
 		const int myClass = pp.size() > 58 ? pp[58] : 0, myRace = pp.size() > 57 ? pp[56] | (pp[57] << 8) : 0;
 		std::set<int> worn;
 		Gear gear;
@@ -2512,6 +2564,13 @@ namespace
 		};
 		BotMap map;
 		LoadZoneMap(map, st.zone);
+		{
+			// round the zone lines, not through them: back from town, the shortest way led into the tunnel again
+			std::vector<ZoneLine> known = LoadZoneLines(getenv("EQBOT_ZONELINES") ? getenv("EQBOT_ZONELINES") : "../botd/paths/zonelines.tsv");
+			for (size_t i = 0; i < known.size(); i++)
+				if (known[i].zone == st.zone && known[i].mode == 0)
+					map.lines.push_back(BotMap::Line{ known[i].x, known[i].y, known[i].range + 3 });
+		}
 		const float zAbove = ZAbove(myRace);
 		// a fight lost against something we thought fit to hunt: weaker prey next (a level 6 shaman without
 		// armor beats the swamp's level 5s, and loses to Befallen's)
@@ -2975,6 +3034,7 @@ namespace
 						z.Send((int16)0xa020, li, sizeof(li));	// OP_LootItem
 						BotLog(charname, st.zone, "action=LootItem corpse=%u item=%d slot=%d", corpse, b[130] | (b[131] << 8), slot);
 						lootedItems++;
+						carried++;
 					}
 					else if (p->opcode == (int16)0x3120 && p->size >= 214 && state == Loot)	// OP_ItemTradeIn: where the zone put what we looted
 					{
@@ -3034,6 +3094,13 @@ namespace
 						if (id == st.myId)
 						{
 							hs.deaths++;
+							{
+								// the zone names our corpse after the spawn id we had
+								char mine[96];
+								snprintf(mine, sizeof(mine), "%s's corpse%d", charname.c_str(), st.myId);
+								if (carried) hs.corpseItems[mine] = carried;
+								else hs.emptiedCorpses.insert(mine);	// nothing on it: not worth the walk
+							}
 							if (!recovering.empty())
 								corpseFailed(recovering, "killed");	// killed while going back to it: something camps it
 							if (!food.empty() || !drink.empty())
@@ -3274,15 +3341,18 @@ namespace
 				if (myMaxHp && myHp < 50 && underAttack && !attackers.empty())
 					break;	// hurt and hit: the attacker gets fought back (above), no new prey on top of it
 				float best = 1e30f;
-				int corpseId = 0;
-				for (std::map<int, Mobile>::iterator it = myCorpses.begin(); it != myCorpses.end() && !corpseId; ++it)
+				int corpseId = 0, corpseHolds = -1;
+				for (std::map<int, Mobile>::iterator it = myCorpses.begin(); it != myCorpses.end(); ++it)
 				{
+					int holds = hs.corpseItems.count(it->second.name) ? hs.corpseItems[it->second.name] : 8;	// (from an earlier session: unknown)
+					if (holds <= corpseHolds)
+						continue;
 					// grouped, only a corpse near the leader: nobody goes alone across the zone
 					int lid = member && grouped ? playerByName(leaderName) : 0;
 					if ((!lid || fabsf(players[lid].x - it->second.x) + fabsf(players[lid].y - it->second.y) < 150) &&
 					    !(hs.corpseRetryAt.count(it->second.name) && now < hs.corpseRetryAt[it->second.name]) &&
 					    !nearDanger(it->second.x, it->second.y))	// not while what killed us stands by it
-						corpseId = it->first;
+						{ corpseId = it->first; corpseHolds = holds; }
 				}
 				if (corpseId && !underAttack)
 				{
@@ -3329,7 +3399,9 @@ namespace
 						break;
 					}
 				}
-				int maxPrey = std::max(1, myLevel + (members.empty() ? 0 : 2) - hs.caution);	// white and below; a group takes yellow too
+				// without its equipment (on a corpse out of reach) a bot loses to anything near its level
+				int caution = std::max(hs.caution, worn.size() < 4 ? 4 : 0);
+				int maxPrey = std::max(1, myLevel + (members.empty() ? 0 : 2) - caution);	// white and below; a group takes yellow too
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
 					const Mobile& m = it->second;
@@ -3666,6 +3738,8 @@ namespace
 			}
 			if (!in)
 				break;
+			if (hs.elsewhere)
+				break;
 			lives++;
 			if (relog)
 			{
@@ -3701,7 +3775,7 @@ namespace
 		BotLog(charname, "-", "action=Done kills=%d assists=%d casts=%d loots=%d items=%d exp=%ld deaths=%d recovered=%d equipped=%d refused=%d hits=%d/%d dmg=%d/%d lives=%d seconds=%.0f",
 		       hs.kills, hs.assists, hs.casts, hs.loots, hs.items, hs.expGained, hs.deaths, hs.recovered, hs.equipped, hs.refused, hs.hitsDealt, hs.hitsTaken, hs.damageDealt, hs.damageTaken, lives,
 		       (NowMs() - start) / 1000.0);
-		return lives ? 0 : 1;
+		return hs.elsewhere ? 3 : lives ? 0 : 1;	// 3: to be walked back to its camp's zone
 	}
 
 	// ---- cast: one spell from a gem on ourselves; the zone casts it (OP_ManaChange naming the spell,
@@ -3788,25 +3862,6 @@ namespace
 	// line. The bot walks to the next zone's line; the zone answers OP_TeleportPC (another zone), the bot
 	// asks OP_ZoneChange, the zone confirms with OP_ZoneChange and the zone's name, the bot goes back to
 	// World with its login ticket, enters the world again and lands in the new zone.
-
-	struct ZoneLine { std::string zone, target; float x, y, z, range, minv, maxv; int mode; };
-
-	std::vector<ZoneLine> LoadZoneLines(const std::string& path)
-	{
-		std::vector<ZoneLine> out;
-		FILE* f = fopen(path.c_str(), "r");
-		if (!f) return out;
-		char zone[64], target[64];
-		ZoneLine l;
-		while (fscanf(f, "%63s %f %f %f %f %d %f %f %63s", zone, &l.x, &l.y, &l.z, &l.range, &l.mode, &l.minv, &l.maxv, target) == 9)
-		{
-			l.zone = zone;
-			l.target = target;
-			out.push_back(l);
-		}
-		fclose(f);
-		return out;
-	}
 
 	// Where to stand to cross a line, from where we are.
 	void ZoneLineGoal(const ZoneLine& l, float meX, float meY, float& gx, float& gy)

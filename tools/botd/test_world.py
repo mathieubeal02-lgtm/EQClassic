@@ -50,6 +50,7 @@ def main():
     # read_log: a bot that left during a trip to town is in town, with the level of its last zone-in
     with tempfile.TemporaryDirectory() as d:
         w.logs = d
+        check(world.Step('feerrott', '8-14 - - -3096,-1053,-9').camp == '-3096,-1053,-9' and w.ladder[0].camp == '', 'ladder: a camp, or none')
         zone_in = 't=1 bot=Botaa zone=innothule action=EnterZone id=5 level=6 npcs=1\n'
         to_town = 't=2 bot=Botaa zone=grobb action=Zoned from=innothule to=grobb ms=9 pos=1,2\n'
         back = 't=3 bot=Botaa zone=innothule action=Zoned from=grobb to=innothule ms=9 pos=1,2\n'
@@ -78,6 +79,19 @@ def main():
         live.send_home(wait=2)
         check(polite.proc.poll() == 0, 'send_home: the one asked to leave left by itself (%s)' % polite.proc.poll())
         check(deaf.proc.poll() == -9, 'send_home: the one that did not was killed (%s)' % deaf.proc.poll())
+        live.reap(time.time())
+        stray = live.bots[2]
+        live.eqbot = os.path.join(d, 'stray')
+        with open(live.eqbot, 'w') as f:
+            f.write('#!/bin/sh\n[ "$EQBOT_CAMP" = innothule ] && exit 3\n')
+        os.chmod(live.eqbot, 0o755)
+        aways = []
+        for i in range(4):
+            live.start(stray, 0)
+            stray.proc.wait()
+            live.reap(0)
+            aways.append(stray.back_at)
+        check(aways[:3] == [60, 60, 60] and aways[3] >= 600, 'reap: awake in another zone, back in a minute, three times at most (%s)' % aways)
 
     print('[ OK ] world checks' if not failures else '[FAIL] world checks')
     return 1 if failures else 0
