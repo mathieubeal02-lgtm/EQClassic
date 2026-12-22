@@ -190,6 +190,10 @@ int main()
 	EXPECT_EQ(SpellEffectValue(107, 20, 0, 60, 30, false), -10);
 	EXPECT_EQ(SpellEffectValue(122, 1, 0, 51, 3, false), -35);		// Splurt: 12 more damage per tick
 	EXPECT_EQ(SpellEffectValue(109, 90, 0, 20, 0, true), 85);		// Drowsy: a 15% slow at 20
+	EXPECT_EQ(RootBreakChance(30, 30), 55);
+	EXPECT_EQ(RootBreakChance(35, 30), 50);
+	EXPECT_EQ(RootBreakChance(30, 35), 60);
+	EXPECT_EQ(RootBreakChance(60, 10), 10);
 	EXPECT_EQ(SpellFormulaDecays(122), true);
 	EXPECT_EQ(SpellFormulaDecays(121), false);
 

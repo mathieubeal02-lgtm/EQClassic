@@ -211,6 +211,7 @@ void Client::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_sk
 	else
 	{
 		CancelAllInvisibility();
+		BreakMez();
 	}
 
 	//Tazadar : things to ask the pet to help his master if he cans :) 05/31/08
@@ -247,6 +248,7 @@ void Client::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_sk
 	//                 broadcast messages such as "soandso hit soandso for 0 points of non-
 	//                 melee damage."
 	damage = AbsorbWithRunes(damage, spell_id);
+	TryBreakRoot(attacker, spell_id);
 
 	//Yeahlight: PC took damage
 	if(damage > 0)
@@ -886,7 +888,7 @@ void NPC::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_skill
 	#endif
 
 	// Pinedepain // If the mob takes damage, he's not mesmerized anymore
-	mesmerized = false;
+	BreakMez();
 
 	//Yeahlight: NPC will enrage if their HP drops below 15%, they are currently not enraged and they have not enraged yet this fight
 	if(this->canEnrage && !this->IsEnraged() && this->GetHPRatio() <= 10 && !this->hasEnragedThisFight)
@@ -1048,6 +1050,7 @@ void NPC::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_skill
 	//                 broadcast messages such as "soandso hit soandso for 0 points of non-
 	//                 melee damage."
 	damage = AbsorbWithRunes(damage, spell_id);
+	TryBreakRoot(attacker, spell_id);
 
 	APPLAYER app = APPLAYER(OP_Action, sizeof(Action_Struct));
 	memset(app.pBuffer, 0, app.size);
@@ -1448,6 +1451,37 @@ void NPC::Death(Mob* attacker, sint32 damage, int16 spell, int8 attack_skill)
 	}
 	#endif
 	p_depop = true;
+}
+
+///////////////////////////////////////////////////
+
+// An attack wakes a mesmerized mob: the spell goes with it, so that another can be cast at once
+void Mob::BreakMez()
+{
+	if(!mesmerized)
+		return;
+	BuffFadeByEffect(SE_Mez);
+	mesmerized = false;
+}
+
+///////////////////////////////////////////////////
+
+// Direct damage from a spell may break the root its target is under; melee and damage over time do not
+void Mob::TryBreakRoot(Mob* attacker, int16 spell_id)
+{
+	if(!attacker || spell_id == 0 || spell_id == 0xFFFF)
+		return;
+
+	for(int i = 0; i < BUFF_COUNT; i++)
+	{
+		Spell* root = buffs[i].spell;
+		// a root that does damage itself does not count
+		if(!root || !root->IsRootSpell() || !root->IsDetrimentalSpell() || root->GetSpellID() == spell_id)
+			continue;
+		if(rand()%100 < Combat::RootBreakChance(attacker->GetLevel(), GetLevel()))
+			BuffFadeBySlot(i, true);
+		return;
+	}
 }
 
 ///////////////////////////////////////////////////

@@ -382,10 +382,11 @@ void Mob::TicProcess()
 			// (EverQuest's lead designer, 2005): 3 ticks in 4 the target rolls its resist against the
 			// caster again (Quarm/TAKP's FearBreakCheckChance, a tick save: the caster counts 4 levels
 			// higher), not on the tick right after the fear landed (Quarm: a client that breaks free at once can lock up). No caster left, no roll.
-			if(buff_spell->IsFearSpell() && buffs[buffs_i].ticked)
+			// A root rolls the same way (RootBreakCheckChance), from its first tick.
+			if((buff_spell->IsFearSpell() && buffs[buffs_i].ticked) || (buff_spell->IsRootSpell() && buff_spell->IsDetrimentalSpell()))
 			{
-				Mob* fearCaster = entity_list.GetMob(buffs[buffs_i].casterid);
-				if(fearCaster && rand()%100 < 75 && rand()%100 + 1 < spells_handler.CalcResistValue(buff_spell, this, fearCaster, true))
+				Mob* buffCaster = entity_list.GetMob(buffs[buffs_i].casterid);
+				if(buffCaster && rand()%100 < 75 && rand()%100 + 1 < spells_handler.CalcResistValue(buff_spell, this, buffCaster, true))
 				{
 					BuffFadeBySlot(buffs_i, true);
 					continue;
@@ -454,6 +455,8 @@ void Mob::DoBuffTic(Spell* spell, int32 ticsremaining, int8 caster_level, Mob* c
 			{
 				if(amount < 0)
 				{
+					if(!spell->IsMezSpell())
+						BreakMez();
 					//Yeahlight: Generate hate per tick
 					if(this->IsNPC() && caster)
 						this->CastToNPC()->AddToHateList(caster, abs(amount), abs(amount));

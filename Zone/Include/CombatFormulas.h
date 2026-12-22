@@ -106,6 +106,9 @@ namespace Combat
 	// 107, 108, 120 and 122 lose 1, 2, 5 and 12 per tick elapsed. slow: an attack speed effect under
 	// 100 (percent), which gets stronger as it goes down.
 	int SpellEffectValue(int formula, int base, int max, int casterLevel, int ticsElapsed, bool slow);
+	// Chance (percent) that a direct damage spell breaks a root: 55, 1 less per level the attacker has over
+	// the victim, 10 at least (the Quarm/TAKP rule, from parses of live).
+	int RootBreakChance(int attackerLevel, int victimLevel);
 	// Does SpellEffectValue change from tick to tick with this formula?
 	bool SpellFormulaDecays(int formula);
 
