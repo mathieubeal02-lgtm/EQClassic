@@ -352,6 +352,8 @@ public:
 	void			BuffFade(Spell* spell = NULL); // NULL will nuke all buffs
 	void			BuffFadeBySlot(int slot, bool iRecalcBonuses, bool wornOffMessage = true);
 	sint32			AbsorbWithRunes(sint32 damage, int16 spell_id);
+	void			BreakMez();
+	void			TryBreakRoot(Mob* attacker, int16 spell_id);
 	void			BuffFadeByEffect(TSpellEffect effect);
 	void			BuffFadeAll()					{ this->BuffFade(NULL); }
 	int				AddBuff(Mob *caster, Spell* spell, int duration = 0);

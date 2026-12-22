@@ -570,6 +570,12 @@ namespace Combat
 		return base < 0 ? -value : value;
 	}
 
+	int RootBreakChance(int attackerLevel, int victimLevel)
+	{
+		int chance = 55 - (attackerLevel - victimLevel);
+		return chance < 10 ? 10 : chance;
+	}
+
 	bool SpellFormulaDecays(int formula)
 	{
 		return formula == 107 || formula == 108 || formula == 120 || formula == 122;
