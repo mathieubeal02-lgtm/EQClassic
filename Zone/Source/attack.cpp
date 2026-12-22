@@ -498,6 +498,9 @@ void Client::MakeCorpse()
 	entity_list.AddCorpse(new Corpse(this, &pp, pendingExpLoss), GetID());
 	SetID(0);
 	GoToBind(true);
+	// The corpse saved us where we fell, and nothing saves a client that leaves while zoning: who quit on
+	// dying came back on the spot, next to what killed them.
+	Save();
 	CAST_CLIENT_DEBUG_PTR(this)->Log(CP_ATTACK, "Client::MakeCorpse: Corpse made at %f,%f,%f", GetX(), GetY(), GetZ());
 }
 

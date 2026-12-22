@@ -340,8 +340,12 @@ bool Client::Save()
 		//Yeahlight: Player hit softcoded zoneline
 		else if(this->isZoning)
 		{
-			pp.heading = tempHeading;
-			if(this->usingSoftCodedZoneLine)
+			// The coordinates of the zone we are going to, once the profile says that zone (or the bind zone, for
+			// the dead). Before, the player only touched the line: cut off there, they came back in this zone at
+			// the other one's coordinates, in the rock.
+			bool there = zoningZone[0] == 0 || strcasecmp(pp.current_zone, zoningZone) == 0;
+			pp.heading = there ? tempHeading : heading;
+			if(this->usingSoftCodedZoneLine && there)
 			{
 				pp.x = zoningX;
 				pp.y = zoningY;
@@ -3874,7 +3878,10 @@ void Client::ScanForZoneLines()
 			if (line->useNewZoning >= 1)
 				continue;
 			float zDiff = line->maxZDiff ? line->maxZDiff : 50000;
-			if (fabsf(GetX() - line->x) <= line->range && fabsf(GetY() - line->y) <= line->range
+			// (3 units more than the box: East Freeport, the Field of Bones and Thurgadin's lower city are entered 1
+			// or 2 units behind the way back, which the player has to walk through)
+			const float reach = line->range + 3.0f;
+			if (fabsf(GetX() - line->x) <= reach && fabsf(GetY() - line->y) <= reach
 				&& fabsf(GetZ() - line->z) <= zDiff && GetZ() + 10 >= line->z)
 				return;	// still where it arrived
 		}

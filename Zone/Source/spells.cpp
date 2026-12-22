@@ -1214,6 +1214,12 @@ void Client::GoToBind(bool death)
 		this->isZoning = true;
 		strncpy(this->zoningZone, zone_name, sizeof(this->zoningZone) - 1);
 		this->zoningZone[sizeof(this->zoningZone) - 1] = 0;
+		// The dead who leave before zoning come back at their bind point, in its zone too (MakeCorpse saves)
+		if(death && zone_name[0] != 0)
+		{
+			strncpy(pp.current_zone, zone_name, sizeof(pp.current_zone) - 1);
+			pp.current_zone[sizeof(pp.current_zone) - 1] = 0;
+		}
 	}
 }
 
