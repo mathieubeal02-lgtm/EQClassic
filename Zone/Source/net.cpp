@@ -175,7 +175,11 @@ int main(int argc, char** argv)
 	{
 		Timer::SetCurrentTime();
 		if (ZoneLoaded) {
-			net.ListenNewClients();
+			// Every datagram that waits, not one per pass (1 ms and more): with 16 players in a busy zone the
+			// socket's buffer filled up, acks were lost, both sides sent everything again and the zone dropped
+			// players. Bounded, so that a flood cannot keep the send queues waiting.
+			for (int i = 0; i < 1000 && net.ListenNewClients(); i++)
+				;
 			client_list.SendPacketQueues();
 		}
 		if (InterserverTimer.Check()) {
@@ -248,6 +252,11 @@ bool NetConnection::Init()
 
 	//	setsockopt(listening_socket, SOL_SOCKET, SO_REUSEADDR, &reuse_addr, sizeof(reuse_addr));
 
+	// The default holds about 220 small packets: less than half a second of a busy zone, so any pause of
+	// the network loop lost some.
+	int receive_buffer = 1024 * 1024;
+	setsockopt(listening_socket, SOL_SOCKET, SO_RCVBUF, (char *) &receive_buffer, sizeof(receive_buffer));
+
 	if (bind(listening_socket, (struct sockaddr *) &address, sizeof(address)) < 0) 
 	{
 		EQC::Common::CloseSocket(listening_socket);
@@ -266,7 +275,8 @@ bool NetConnection::Init()
 }
 
 
-void NetConnection::ListenNewClients()
+// Reads one datagram; false when none was waiting.
+bool NetConnection::ListenNewClients()
 {
 
 	uchar		buffer[1024];
@@ -309,12 +319,9 @@ void NetConnection::ListenNewClients()
 				client_list.Add(client);
 				numclients++;
 			}
-			else
-			{
-				return;
-			}
 		}
 	}
+	return status > 0;
 }
 
 int32 NetConnection::GetIP()

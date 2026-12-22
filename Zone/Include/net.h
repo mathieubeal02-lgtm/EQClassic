@@ -31,7 +31,7 @@ public:
 	NetConnection() { ZonePort = 0; ZoneAddress = 0; WorldAddress = 0;};
 
 	bool Init();
-	void ListenNewClients();
+	bool ListenNewClients();
 
 	int32	GetIP();
 	int32	GetIP(char* name);
