@@ -2336,7 +2336,6 @@ namespace
 			return false;
 		};
 		std::string recovering;	// the corpse we are going back to
-		bool fledThisFight = false;
 		long lastAssistCall = 0, lastMeleeMsg = 0, waitSince = 0;
 		int castRefusals = 0;
 		long expectExpBy = 0, lastPacket = NowMs(), silentSince = 0;	// a kill that should give experience; the zone's last word
@@ -2515,6 +2514,7 @@ namespace
 		bool noWay = false;	// walkTo's last word: no path leads there
 		long lastThrough = 0;
 		std::set<int> fledFrom;	// the ones too strong for us we ran from already
+		std::set<int> beatenBy;	// the ones we lost to in this life and could not shake off: counted once, and no second flight
 		BotLog(charname, st.zone, "action=Map loaded=%d", map.Loaded() ? 1 : 0);
 		// a bot that touched a zone line and did not follow keeps the other zone's coordinates in its profile:
 		// it came back in the rock, far outside the dungeon
@@ -3027,7 +3027,7 @@ namespace
 								hs.corpseDrink = drink;
 							}
 							BotLog(charname, st.zone, "action=Killed by=%s(%d)", mobs.count(killer) ? mobs[killer].name.c_str() : "?", killer);
-							if (killer == target && !fledThisFight)
+							if (killer == target && !beatenBy.count(killer))
 								lostTo(killer);	// (a flight already counted it)
 							hs.sayDeath = true;
 							setState(Dead, "killed");
@@ -3036,6 +3036,7 @@ namespace
 						else if (mobs.count(id))
 						{
 							mobs[id].alive = false;
+							beatenBy.erase(id);
 							if (id == target && state != Dead && member)
 							{
 								// the leader loots; a member goes back to following
@@ -3420,12 +3421,11 @@ namespace
 				}
 				if (state == Fight && myMaxHp && myHp < 50 && castHeal("fighting"))
 					break;
-				if (state == Fight && myHp < 20 && m.hp > 50 && myMaxHp && !fledThisFight)
+				if (state == Fight && myHp < 20 && m.hp > 50 && myMaxHp && beatenBy.insert(target).second)
 				{
 					float dx = meX - m.x, dy = meY - m.y, d = sqrtf(dx * dx + dy * dy) + 0.01f;
 					fleeX = meX + dx / d * 150;
 					fleeY = meY + dy / d * 150;
-					fledThisFight = true;
 					attack(false);
 					lostTo(target);
 					setState(Flee, "losing");
@@ -3472,7 +3472,6 @@ namespace
 					// hurt before we came (another bot hit it, then fled or died): whoever did the most damage
 					// is still on its hate list and gets the experience, as in classic EQ
 					sharedTarget = mobs[target].touched || mobs[target].hp < 100;
-					fledThisFight = false;
 					setState(Fight, "in reach");
 					waitSince = 0;
 					if (!members.empty())
@@ -3541,7 +3540,11 @@ namespace
 			case Flee:
 				// straight away from what beats us, then rest; one try per fight
 				if (walkTo(fleeX, fleeY, meZ, step * 1.5f, 5) || noWay || now - stateSince > 20000)
+				{
+					if (!underAttack)
+						beatenBy.clear();	// (running works: it may again)
 					setState(underAttack ? Seek : Rest, underAttack ? "could not get away" : "got away");
+				}
 				break;
 			case Recover:
 			{
