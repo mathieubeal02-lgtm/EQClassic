@@ -3145,6 +3145,8 @@ void Client::Handle_Connect5Objects()
 
 	for(int i = 0; i < (int)zone->object_list.size(); i++)
 	{
+		if(zone->object_list.at(i)->IsTaken())
+			continue;
 		APPLAYER app;
 		zone->object_list.at(i)->CreateSpawnPacket(&app);
 		QueuePacket(&app);

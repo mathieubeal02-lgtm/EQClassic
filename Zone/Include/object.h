@@ -16,6 +16,7 @@ public:
 	Object(Object_Struct* os, int16 type = 0, bool clientDrop = false);
 	Object(DropCoins_Struct* cs, int16 type, bool clientDrop = false);
 	Object(Item_Struct* item, float x, float y, float z, Client* client, int8 slot, int16 type, bool clientDrop = false);
+	Object(const GroundSpawn_Struct& gs);
 
 	~Object();
 
@@ -27,6 +28,8 @@ public:
 	bool	HandleClick(Client* sender,APPLAYER* app);
 	void	SetBagItems(int16 slot, int16 item)	{bagitems[slot] = item;}
 	void	SetOpen(int16 open){m_open=open;};
+	// A ground spawn somebody took, not back yet: the object stays in the zone's lists, unseen
+	bool	IsTaken() { return taken; }
 
 	char*	GetName(){return name;};
 	int32	GetItemID(){return itemid;};
@@ -57,6 +60,11 @@ private:
 	Timer*  expire_timer;
 	bool	droppedItem;
 	bool	isCoin;
+	void	PlaceGroundSpawn();
+	bool	groundSpawn;
+	bool	taken;
+	GroundSpawn_Struct spawnData;
+	Timer	respawn_timer;
 	int32	coins[4];
 };
 

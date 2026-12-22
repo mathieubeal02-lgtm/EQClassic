@@ -322,6 +322,17 @@ bool Zone::Init() {
 		entity_list.AddObject(zone->object_list.at(i), false);
 	}
 
+	std::vector<GroundSpawn_Struct> ground_spawns;
+	if (!Database::Instance()->LoadGroundSpawns(short_name, ground_spawns))
+		cout<<"Ground spawn loading failed.\n";
+	for(size_t i = 0; i < ground_spawns.size(); i++)
+	{
+		Object* gs = new Object(ground_spawns[i]);
+		zone->object_list.push_back(gs);
+		entity_list.AddObject(gs, false);
+	}
+	EQC::Common::PrintF(CP_ZONESERVER, "%i items on the ground\n", (int)ground_spawns.size());
+
 	if (!loadPathsIntoMemory())
 		cout<<"PATH load failed"<<endl;
 

@@ -482,6 +482,7 @@ namespace
 		std::vector<std::vector<unsigned char> > newSpawnPackets;
 		int myId;	// our spawn id (OP_SpawnAppearance type 16 at zone-in)
 		std::vector<unsigned char> inventory;	// OP_CPlayerItems (0xf621): int16 count, deflated {opcode, Item_Struct}[]
+		std::map<int, std::string> groundItems;	// on the ground (OP_DropItem, Object_Struct): drop id -> model
 		ZoneState() : myId(0) {}
 	};
 
@@ -499,6 +500,8 @@ namespace
 				st.myId = d[8] | (d[9] << 8);
 			else if (got[i]->opcode == (int16)0xf621)
 				st.inventory = d;
+			else if (got[i]->opcode == 0x3520 && got[i]->size >= 72 && (d[8] | (d[9] << 8)) != 17005)	// 17005: a crafting station
+				st.groundItems[d[12] | (d[13] << 8)] = std::string((const char*)&d[56], strnlen((const char*)&d[56], 16));
 		}
 	}
 
@@ -985,6 +988,38 @@ namespace
 			z.Poll(500);
 			MoveItem(z, kCursor, kDestroy);
 			DeleteAll(got = Collect(z, 1000, [](const std::vector<Packet*>&) { return false; }));
+		}
+
+		// An item lying on the ground (ground_spawns): a click takes it, a second one gets an answer but
+		// nothing more (it comes back minutes later).
+		if (st.groundItems.empty())
+			printf("[ -- ] %-22s %s\n", "ground item", "skipped: nothing on the ground here");
+		else
+		{
+			Say(z, charname, "#clearcursor");
+			DeleteAll(got = Collect(z, 1500, [](const std::vector<Packet*>&) { return false; }));
+			int drop = st.groundItems.begin()->first;
+			auto answered = [&](const std::vector<Packet*>& g) {
+				for (size_t i = 0; i < g.size(); i++)
+					if (g[i]->opcode == 0x3620 && g[i]->size >= 4 && (g[i]->pBuffer[0] | (g[i]->pBuffer[1] << 8)) == drop)
+						return true;
+				return false; };
+			uint32_t click[2] = { (uint32_t)drop, (uint32_t)(st.myId ? st.myId : meId) };	// ClickObject_Struct
+			z.Send(0x3620, click, sizeof(click));
+			got = Collect(z, 10000, [&](const std::vector<Packet*>& g) { return answered(g) && SummonedItemId(g) != 0; });
+			bool gone = answered(got);
+			int took = SummonedItemId(got);
+			DeleteAll(got);
+			MoveItem(z, kCursor, kDestroy);
+			DeleteAll(got = Collect(z, 1000, [](const std::vector<Packet*>&) { return false; }));
+			z.Send(0x3620, click, sizeof(click));
+			got = Collect(z, 3000, [&](const std::vector<Packet*>& g) { return SummonedItemId(g) != 0; });
+			int twice = SummonedItemId(got);
+			bool told = answered(got);
+			DeleteAll(got);
+			snprintf(b, sizeof(b), "%s: item %d taken%s, then %s%s", st.groundItems.begin()->second.c_str(), took,
+				gone ? "" : " (still shown)", twice ? "taken again" : "nothing more", told ? "" : " (no answer)");
+			Step(took && gone && !twice && told, "ground item", b);
 		}
 
 		// Melee with a weapon: its hits must come as slashes, not punches (a paladin's Fiery Avenger read

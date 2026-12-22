@@ -50,3 +50,9 @@ name), with the lists they inherit from, cut to Velious and to the spells the Tr
 zone gives an NPC without a row the list of its class. How the types are used is in
 `NPC::ChooseOffensiveSpell` (Zone/Source/npc.cpp); summoned pets and charming players (types 32 and 4096)
 are in the data but not cast.
+
+## What lies on the ground
+
+`gen_ground_spawns.py <number>` writes patch 027: Quarm's ground spawns for our zones and items, up to
+Velious. The zone (`Object`, Zone/Source/object.cpp) puts each back `respawn_seconds` after it was taken,
+somewhere in its box when it has one.
