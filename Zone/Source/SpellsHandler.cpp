@@ -305,6 +305,7 @@ bool SpellsHandler::HandleBuffSpellEffects(Mob* caster, Mob* target, Spell* spel
 		target->GetBuff(free_slot).diseasecounters = spell->GetDiseaseCounters();
 		target->GetBuff(free_slot).poisoncounters= spell->GetPoisonCounters();
 		target->GetBuff(free_slot).damageRune = CalcRuneAmount(spell, target->GetBuff(free_slot).casterlevel);
+		target->GetBuff(free_slot).magicRune = CalcRuneAmount(spell, target->GetBuff(free_slot).casterlevel, SE_AbsorbMagicAtt);
 		target->GetBuff(free_slot).ticked = false;
 
 		target->CalcBonuses(true, true);	// It's important to refresh our bonuses.
@@ -315,12 +316,13 @@ bool SpellsHandler::HandleBuffSpellEffects(Mob* caster, Mob* target, Spell* spel
 
 ///////////////////////////////////////////////////
 
-// Damage a rune spell absorbs, cast at this level; 0 for any other spell
-sint16 SpellsHandler::CalcRuneAmount(Spell* spell, int8 caster_level)
+// Damage a rune spell absorbs, cast at this level (rune: SE_Rune, or SE_AbsorbMagicAtt for spell damage
+// only); 0 for any other spell
+sint16 SpellsHandler::CalcRuneAmount(Spell* spell, int8 caster_level, TSpellEffect rune)
 {
 	for(int i = 0; spell && i < EFFECT_COUNT; i++)
 	{
-		if(spell->GetSpellEffectID(i) == SE_Rune)
+		if(spell->GetSpellEffectID(i) == rune)
 			return CalcSpellValue(spell, i, caster_level);
 	}
 	return 0;

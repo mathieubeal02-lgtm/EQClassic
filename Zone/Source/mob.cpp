@@ -247,7 +247,6 @@ Mob::Mob(char*   in_name,
 	myMainHandWeapon = NULL;
 	myOffHandWeapon = NULL;
 
-	hasRuneOn = false;
 
 	bonusProcSpell = NULL;
 
@@ -829,7 +828,7 @@ void Mob::ShowBuffs(Client* client) {
 			if (buffs[i].durationformula == BDF_Permanent)
 				client->Message(BLACK, "  %i: %s: Permanent", i, name);
 			else
-				client->Message(BLACK, "  %i: %s: %i tics left, formula: %i, absorbs: %i", i, name, buffs[i].ticsremaining, (int)buffs[i].durationformula, buffs[i].damageRune);
+				client->Message(BLACK, "  %i: %s: %i tics left, formula: %i, absorbs: %i, spells: %i", i, name, buffs[i].ticsremaining, (int)buffs[i].durationformula, buffs[i].damageRune, buffs[i].magicRune);
 		}
 	}
 }

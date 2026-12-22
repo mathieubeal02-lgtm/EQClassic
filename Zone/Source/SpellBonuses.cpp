@@ -34,6 +34,11 @@ void Mob::ApplySpellsBonuses(Spell* spell, int8 casterlevel, StatsStruct* newbon
 				CAST_CLIENT_DEBUG_PTR(this)->Log(CP_SPELL, "Mob::ApplySpellsBonuses(spell name = %s): HP bonus of %i.", spell->GetSpellName(), amount);
 				break;
 			}
+			case SE_ManaPool: {
+				newbon->Mana += amount;
+				CAST_CLIENT_DEBUG_PTR(this)->Log(CP_SPELL, "Mob::ApplySpellsBonuses(spell name = %s): Mana pool bonus of %i.", spell->GetSpellName(), amount);
+				break;
+			}
 			case SE_ArmorClass: {
 				newbon->AC += amount;
 				CAST_CLIENT_DEBUG_PTR(this)->Log(CP_SPELL, "Mob::ApplySpellsBonuses(spell name = %s): AC bonus of %i.", spell->GetSpellName(), amount);
@@ -459,6 +464,17 @@ void Mob::DoBuffTic(Spell* spell, int32 ticsremaining, int8 caster_level, Mob* c
 				CAST_CLIENT_DEBUG_PTR(this)->Log(CP_SPELL, "Mob::DoBuffTic(): Effect #%i: Adding hp regeneration by %+i.", i, amount);
 				break;
 			}
+			case SE_Stamina:
+			{
+				//The client does the same on its own ticks: without it here, the next stamina update puts its
+				//bar back. A song's last tick is one the client no longer counts.
+				if(this->IsClient() && !(spell->GetSpellBuffDurationFormula() == BDF_3 && ticsremaining <= 1))
+				{
+					sint32 fatigue = this->CastToClient()->GetPlayerProfilePtr()->fatigue + amount;
+					this->CastToClient()->GetPlayerProfilePtr()->fatigue = fatigue < 0 ? 0 : (fatigue > 100 ? 100 : fatigue);
+				}
+				break;
+			}
 			default:
 			{
 				// do we need to do anyting here?
@@ -479,7 +495,7 @@ void Mob::BuffFade(Spell* spell)
 		Spell* buff = buffs[j].spell;
 		if(!spell) 
 		{
-			BuffFadeBySlot(j, true);
+			BuffFadeBySlot(j, true, false);
 			memset(&buffs[j], 0, sizeof(buffs[j]));
 			if(IsClient())	
 				memset(&CastToClient()->GetPlayerProfilePtr()->buffs[j], 0, sizeof(CastToClient()->GetPlayerProfilePtr()->buffs[j]));

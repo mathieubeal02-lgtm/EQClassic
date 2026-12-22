@@ -1386,6 +1386,17 @@ namespace
 			int wantTics = std::min(360, level * 30), wantRune = std::min(55, 27 + 6 * std::max(0, level - 16));
 			snprintf(b, sizeof(b), "level %d: %d ticks (want %d), absorbs %d (want %d)", level, tics, wantTics, absorbs, wantRune);
 			Step(level > 0 && (tics == wantTics || tics == wantTics - 1) && absorbs == wantRune, "buff duration", tics ? b : line);
+
+			// Manasink: 250 points of spell damage, no melee.
+			Say(z, charname, "#castspell 1728");
+			got = z.Poll(1500);
+			DeleteAll(got);
+			Say(z, charname, "#showbuffs");
+			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Manasink:"); });
+			line = LastTexts(got);
+			HasText(got, "Manasink:", &line);
+			DeleteAll(got);
+			Step(line.find("absorbs: 0, spells: 250") != std::string::npos, "spell rune", line);
 		}
 
 		// A quest NPC answers a hail (the zone's Perl quests work).

@@ -129,6 +129,9 @@ void Mob::CastSpell(Spell* spell, TSpellID target_id, int16 slot, int32 cast_tim
 		return;
 	}
 
+	//Scale of Wolf, Spirit of Scale: gone once their owner attacks or casts
+	BuffFadeByEffect(SE_NegateIfCombat);
+
 	//Yeahlight: Assign this spell to the mob
 	SetCastingSpell(spell, target_id, slot, GetX(), GetY(), inventorySlot);
 
