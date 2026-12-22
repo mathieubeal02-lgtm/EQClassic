@@ -2516,6 +2516,13 @@ namespace
 		long lastThrough = 0;
 		std::set<int> fledFrom;	// the ones too strong for us we ran from already
 		BotLog(charname, st.zone, "action=Map loaded=%d", map.Loaded() ? 1 : 0);
+		// a bot that touched a zone line and did not follow keeps the other zone's coordinates in its profile:
+		// it came back in the rock, far outside the dungeon
+		if (walker.solid && map.Ground(meX, meY, meZ + 8) == BotMap::kNoGround && map.Ground(campX, campY, campZ + 8) != BotMap::kNoGround)
+		{
+			BotLog(charname, st.zone, "action=BackToCamp from=%.0f,%.0f,%.0f", meX, meY, meZ);
+			meX = campX; meY = campY; meZ = campZ;
+		}
 		auto walkTo = [&](float tx, float ty, float tz, float step, float stop) {
 			float dx = tx - meX, dy = ty - meY, dist = sqrtf(dx * dx + dy * dy);
 			noWay = false;
