@@ -104,10 +104,18 @@ echo "-- in-zone scenarios (GM commands, items; no quest pack here, so no hail)"
 db eqclassic -e "UPDATE account SET status = 255 WHERE lsaccount_id = (SELECT id FROM login_accounts WHERE name = '$LS_USER');"
 db eqclassic -e "SELECT id, name, lsaccount_id, status FROM account;"
 sleep 5
+# Bound at -31,230 in the zone the servers run: the zone name at 2844, then y, x, z (floats at 3832, 3852, 3872)
+db eqclassic -e "UPDATE character_ SET profile = INSERT(INSERT(INSERT(INSERT(profile, 2845, 20, RPAD('grobb', 20, '\\0')),
+                 3833, 4, UNHEX('00006643')), 3853, 4, UNHEX('0000F8C1')), 3873, 4, UNHEX('00008040')) WHERE name = '$CHAR';"
 EQBOT_HAIL=- EQBOT_DEATH=1 "$EQBOT" test 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
-echo "-- position kept when the link drops without camping"
+echo "-- back at the bind point after leaving dead; then the position kept when the link drops without camping"
 sleep 5
 EQBOT_MOVE=30 "$EQBOT" play 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR" | tee logs/eqbot-move.log
+woke=$(sed -n 's/.*position *\([^,]*,[^,]*\),.*/\1/p' logs/eqbot-move.log | head -1)
+if [ "$woke" != "-31,230" ]; then
+  echo "the dead did not come back at the bind point: '$woke' instead of -31,230"
+  exit 1
+fi
 sleep 5
 "$EQBOT" play 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR" | tee logs/eqbot-moved.log
 moved=$(sed -n 's/.*moved *to \([^,]*,[^,]*\),.*/\1/p' logs/eqbot-move.log)
