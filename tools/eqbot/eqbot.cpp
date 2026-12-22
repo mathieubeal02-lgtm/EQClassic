@@ -30,6 +30,7 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -2179,6 +2180,11 @@ namespace
 		return (n.compare(0, 2, "a_") == 0 || n.compare(0, 3, "an_") == 0) && !IsTownsfolkName(n);
 	}
 
+	// TERM: the hunter logs out where it stands, as a player closing the game, and says its totals. A second
+	// one kills it.
+	volatile sig_atomic_t g_leave = 0;
+	void OnTerm(int) { g_leave = 1; }
+
 	// One life: from zone-in to death or the deadline. Returns false when the login failed.
 	bool HuntLife(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname,
 	              long deadline, HuntStats& hs, bool& died, bool& relog)
@@ -2603,7 +2609,7 @@ namespace
 
 		std::map<std::pair<int, int>, int> floodCount;	// (opcode, spawn) -> packets this second
 		long floodSince = NowMs(), lastFlood = 0;
-		while (NowMs() < deadline && state != Dead)
+		while (NowMs() < deadline && state != Dead && !g_leave)
 		{
 			long tickEnd = NowMs() + 250;
 			while (NowMs() < tickEnd)
@@ -3626,13 +3632,18 @@ namespace
 	int Hunt(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname, int seconds)
 	{
 		long start = NowMs(), deadline = start + seconds * 1000L;
+		struct sigaction leave;
+		memset(&leave, 0, sizeof(leave));
+		leave.sa_handler = OnTerm;
+		leave.sa_flags = SA_RESETHAND;
+		sigaction(SIGTERM, &leave, 0);
 		HuntStats hs;
 		int lives = 0;
 		std::vector<long> deaths;
-		while (NowMs() < deadline)
+		while (NowMs() < deadline && !g_leave)
 		{
 			bool died = false, relog = false, in = false;
-			for (int attempt = 0; attempt < 8 && !in && NowMs() < deadline; attempt++)
+			for (int attempt = 0; attempt < 8 && !in && NowMs() < deadline && !g_leave; attempt++)
 			{
 				// World refuses a login for about a minute after the last one ended ("active character")
 				if (attempt)
@@ -3641,7 +3652,7 @@ namespace
 					if (attempt >= 3)
 						Anomaly(charname, "-", "login_refused", "attempts=%d", attempt);
 					long until = NowMs() + 15000;
-					while (NowMs() < until && NowMs() < deadline)
+					while (NowMs() < until && NowMs() < deadline && !g_leave)
 					{
 						struct timeval tv = { 0, 200000 };
 						select(0, 0, 0, 0, &tv);
@@ -3657,7 +3668,7 @@ namespace
 				BotLog(charname, "-", "action=Relog why=equip");
 				continue;
 			}
-			if (!died && hs.wantTown && NowMs() < deadline)
+			if (!died && hs.wantTown && NowMs() < deadline && !g_leave)
 			{
 				// milestone 5: to town and back, then a new life at the camp
 				hs.wantTown = false;
@@ -3677,7 +3688,7 @@ namespace
 			int wait = deaths.size() >= 2 ? 300 : 15;
 			BotLog(charname, "-", "action=Respawn wait=%d", wait);
 			long until = NowMs() + wait * 1000L;
-			while (NowMs() < until && NowMs() < deadline)
+			while (NowMs() < until && NowMs() < deadline && !g_leave)
 			{
 				struct timeval tv = { 0, 200000 };
 				select(0, 0, 0, 0, &tv);

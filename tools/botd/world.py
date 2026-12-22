@@ -20,7 +20,8 @@ kills a bot: sessions end by themselves. One line per decision on stdout and in 
     t=<epoch> bot=world zone=- action=Start|End|Move|Population ...
 --dry-run HOURS plays the schedule against a simulated clock without starting any bot (the test);
 --verbose prints its decisions.
-Stops on Ctrl-C or TERM; the bots already playing finish their session.
+Stops on Ctrl-C or TERM; the bots already playing finish their session. On USR1 they log out now
+(population.sh stop, before the servers are restarted).
 """
 import collections
 import configparser
@@ -108,7 +109,8 @@ class World:
         if len(self.curve) != 24:
             raise SystemExit('curve: 24 numbers, one per hour')
         self.ladder = [Step(z, s) for z, s in cfg['ladder'].items()] if cfg.has_section('ladder') else [Step('innothule', '1-60')]
-        self.graph = load_lines(os.path.join(HERE, w.get('zonelines', 'paths/zonelines.tsv')))
+        self.lines = os.path.join(HERE, w.get('zonelines', 'paths/zonelines.tsv'))
+        self.graph = load_lines(self.lines)
         first, count = int(w.get('first', '1')), int(w.get('bots', '16'))
         self.bots = [Bot(i, self.ladder[0].zone) for i in range(first, first + count)]
         self.out = None
@@ -171,7 +173,7 @@ class World:
         log = open(os.path.join(self.logs, bot.name + '.log'), 'a')
         if legs:
             # walk there first; the hunt's own login retries wait out World's minute after the travel session
-            travel = [self.eqbot, 'travel', self.host, bot.account, self.password, bot.name, ','.join(legs)]
+            travel = [self.eqbot, 'travel', self.host, bot.account, self.password, bot.name, ','.join(legs), self.lines]
             cmd = ['/bin/sh', '-c', ' '.join(shlex.quote(a) for a in travel) + ' ; exec ' + ' '.join(shlex.quote(a) for a in hunt)]
         else:
             cmd = hunt
@@ -203,9 +205,27 @@ class World:
                 self.start(min(pool, key=lambda b: (b.back_at, b.index)), now)	# one login a tick
         return len(online), want
 
+    def send_home(self, wait=90):
+        """TERM to every bot playing (eqbot hunt logs out), KILL to who is still there after `wait` s."""
+        for sig, patience in ((signal.SIGTERM, wait), (signal.SIGKILL, 5)):
+            left = [b for b in self.bots if b.proc is not None and b.proc.poll() is None]
+            for b in left:
+                try:
+                    os.killpg(b.proc.pid, sig)	# its own session: the travel, the shell and the hunt
+                except ProcessLookupError:
+                    pass
+            until = time.time() + patience
+            while time.time() < until and any(b.proc.poll() is None for b in left):
+                time.sleep(0.2)
+
     def run(self):
         stop = [False]
+        home = [False]
         signal.signal(signal.SIGTERM, lambda *a: stop.__setitem__(0, True))
+
+        def leave(*a):
+            stop[0] = home[0] = True
+        signal.signal(signal.SIGUSR1, leave)
         last_report = 0
         try:
             while not stop[0]:
@@ -214,9 +234,14 @@ class World:
                 if now - last_report >= 600:
                     self.say(now, 'Population', online=online, wanted=want, hour=time.localtime(now).tm_hour)
                     last_report = now
-                time.sleep(self.tick)
+                until = now + self.tick
+                while time.time() < until and not stop[0]:
+                    time.sleep(0.5)
         except KeyboardInterrupt:
             pass
+        if home[0]:
+            self.send_home()
+            self.reap(time.time())
         self.say(time.time(), 'Stop', online=sum(b.proc is not None for b in self.bots))
 
     def dry_run(self, hours, start=None):

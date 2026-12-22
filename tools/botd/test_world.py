@@ -5,6 +5,7 @@ import configparser
 import os
 import random
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -46,6 +47,26 @@ def main():
     check(w.step_for(bot).zone == 'feerrott' and w.step_for(bot).town == '', 'ladder: level 9 moves to the Feerrott')
     bot.level = 40
     check(w.step_for(bot).zone == 'feerrott', 'ladder: past the last step, the last zone')
+    # send_home: the bots playing are asked to leave, and one that does not is made to
+    with tempfile.TemporaryDirectory() as d:
+        for name, on_term in (('polite', 'exit 0'), ('deaf', '')):
+            fake = os.path.join(d, name)
+            with open(fake, 'w') as f:
+                f.write("#!/bin/sh\necho up\ntrap '%s' TERM\nwhile :; do sleep 0.1; done\n" % on_term)
+            os.chmod(fake, 0o755)
+        cfg['world']['logs'], cfg['world']['eqbot'] = d, os.path.join(d, 'polite')
+        os.environ.pop('BOTD_LOGS', None)
+        live = world.World(cfg)
+        polite, deaf = live.bots[0], live.bots[1]
+        live.start(polite, time.time())
+        live.eqbot = os.path.join(d, 'deaf')
+        live.start(deaf, time.time())
+        time.sleep(1)
+        check(polite.proc.poll() is None and deaf.proc.poll() is None, 'send_home: two bots playing')
+        live.send_home(wait=2)
+        check(polite.proc.poll() == 0, 'send_home: the one asked to leave left by itself (%s)' % polite.proc.poll())
+        check(deaf.proc.poll() == -9, 'send_home: the one that did not was killed (%s)' % deaf.proc.poll())
+
     print('[ OK ] world checks' if not failures else '[FAIL] world checks')
     return 1 if failures else 0
 
