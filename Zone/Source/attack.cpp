@@ -823,6 +823,8 @@ void NPC::Attack(Mob* other, int Hand, bool procEligible, bool riposte)	 // Kaiy
 				if(damage != 0)
 					damage = other->AvoidDamage(this, damage, riposte);
 				other->Damage(this, damage, 0xffff, attack_skill);
+				if(damage > 0)
+					TryInnateProc(other);
 				//Yeahlight: Attack was riposted and the attack was not a riposte itself
 				if(damage == -3 && !riposte && other)
 					other->Attack(this, 13, false, true);
@@ -930,24 +932,13 @@ void NPC::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_skill
 			if(rand()%1000 < chanceToCast)
 			{
 				int16 SpellId = NULL_SPELL;
+				Spell* heal = CanUseMySpells() ? ChooseHeal(this) : NULL;
 				//Yeahlight: Heals are favored to gate 4:1 (80% chance to check for a heal over gate)
-				if(rand()%5 < 4)
-				{
-					//Yeahlight: Check for a heal
-					SpellId = myBuffs[HEAL];
-				}
-				//Yeahlight: Check for gate over heal
-				//           TODO: NPC will not gate if they are too close to their spawn or if they have allies in the area
-				else
-				{
-					//Yeahlight: Check for gate if above level 35 (we don't want nooby mobs gating).
-					//           TODO: I only remember enchanters and wizards gating, look into this
-					if(this->GetLevel() >= 35 && (this->GetClass() == ENCHANTER || this->GetClass() == WIZARD))
-						SpellId = myBuffs[GATE];
-					//Yeahlight: If this NPC does not have a gate spell, then check for a heal
-					if(SpellId == NULL_SPELL)
-						SpellId = myBuffs[HEAL];
-				}
+				if(CanUseMySpells() && (rand()%5 == 4 || !heal))
+					SpellId = GetEscapeSpell();
+				//Yeahlight: If this NPC does not have a gate spell, then check for a heal
+				if(SpellId == NULL_SPELL && heal)
+					SpellId = heal->GetSpellID();
 				//Yeahlight: A heal or a gate is available
 				if(SpellId != NULL_SPELL)
 				{
@@ -1462,6 +1453,23 @@ void Mob::BreakMez()
 		return;
 	BuffFadeByEffect(SE_Mez);
 	mesmerized = false;
+}
+
+///////////////////////////////////////////////////
+
+// Would this spell land beside the buffs it has? False too when it would take the place of one of them:
+// NPCs ask this to know whether a buff or a debuff is worth casting.
+bool Mob::CanTakeBuff(Spell* spell, Mob* caster)
+{
+	for(int i = 0; i < BUFF_COUNT; i++)
+	{
+		if(!buffs[i].spell)
+			continue;
+		if(buffs[i].spell->GetSpellID() == spell->GetSpellID()
+			|| CheckStackConflict(buffs[i].spell, buffs[i].casterlevel, spell, caster->GetLevel(), entity_list.GetMob(buffs[i].casterid), caster) != 0)
+			return false;
+	}
+	return true;
 }
 
 ///////////////////////////////////////////////////

@@ -1406,6 +1406,53 @@ namespace
 			Step(left > 0 && left < absorbs, "rune absorbs", b);
 		}
 
+		// An NPC of a caster's class casts what its spell list has for its level: a level 10 wizard, set on
+		// us while nothing can hurt us (GM #invul).
+		{
+			int self = st.myId ? st.myId : meId, wizard = 0;
+			uint16_t aim[2] = { (uint16_t)self, 0 };
+			z.Send(kClientTarget, aim, sizeof(aim));
+			Say(z, charname, "#invul 1");
+			Say(z, charname, "#spawn Casttest 1 10 0 - - 12");	// name race level material hp gender class
+			got = Collect(z, 10000, [&](const std::vector<Packet*>&) {
+				for (size_t i = 0; i < spawns.size(); i++)
+					if (spawns[i].name.compare(0, 8, "Casttest") == 0)
+						wizard = spawns[i].id;
+				return wizard != 0; });
+			std::string said = LastTexts(got);
+			DeleteAll(got);
+			int spell = 0, casts = 0;
+			if (wizard)
+			{
+				aim[0] = (uint16_t)wizard;
+				z.Send(kClientTarget, aim, sizeof(aim));
+				got = z.Poll(500);
+				DeleteAll(got);
+				Say(z, charname, std::string("#sic ") + charname);
+				got = Collect(z, 60000, [&](const std::vector<Packet*>& g) {
+					casts = 0;
+					for (size_t i = 0; i < g.size(); i++)
+						if (g[i]->opcode == (int16)0xa920 && g[i]->size >= 6 && (g[i]->pBuffer[0] | (g[i]->pBuffer[1] << 8)) == wizard)	// BeginCast_Struct: caster id, spell id
+						{
+							spell = g[i]->pBuffer[4] | (g[i]->pBuffer[5] << 8);
+							casts++;
+						}
+					return casts >= 2; });
+				said = LastTexts(got);
+				DeleteAll(got);
+				Say(z, charname, "#kill");
+			}
+			got = z.Poll(1000);
+			DeleteAll(got);
+			aim[0] = (uint16_t)self;
+			z.Send(kClientTarget, aim, sizeof(aim));
+			Say(z, charname, "#invul 0");
+			got = z.Poll(1000);
+			DeleteAll(got);
+			snprintf(b, sizeof(b), "a level 10 wizard cast %d times, spell %d last", casts, spell);
+			Step(casts >= 2, "NPC caster", casts ? b : (wizard ? "no cast: " + said : "not spawned: " + said));
+		}
+
 		// A quest NPC answers a hail (the zone's Perl quests work).
 		const char* hailName = getenv("EQBOT_HAIL") ? getenv("EQBOT_HAIL") : "Brohan_Ironforge";
 		if (strcmp(hailName, "-") == 0)

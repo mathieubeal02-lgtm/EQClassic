@@ -164,12 +164,6 @@
 //Yeahlight: Value for a null buff/debuff spell
 #define NULL_SPELL 50000
 
-//Yeahlight: Heal buff reference value
-#define HEAL 2
-
-//Yeahlight: Gate spell reference value
-#define GATE 3
-
 //Yeahlight: Ratio of NPC to target hp to determine if a flee is necessary
 #define FLEE_RATIO 1.45f
 

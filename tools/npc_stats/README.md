@@ -42,3 +42,11 @@ an era NPC under another name sits on an era point and is kept). Patch 012 did I
 **Two NPC tables.** The zone loads NPCs from `npc_types_without` (`Database::LoadNPCTypes`); `npc_types`
 only gives the highest id. A patch that changes NPC data must write both (004 and 005 do; 011 and the
 first version of the era patches wrote `npc_types` alone, and 021 copies their values over).
+
+## What NPCs cast
+
+`gen_npc_spells.py <number>` writes patch 026: Quarm's spell list of each spawned NPC (matched by zone and
+name), with the lists they inherit from, cut to Velious and to the spells the Trilogy client knows. The
+zone gives an NPC without a row the list of its class. How the types are used is in
+`NPC::ChooseOffensiveSpell` (Zone/Source/npc.cpp); summoned pets and charming players (types 32 and 4096)
+are in the data but not cast.

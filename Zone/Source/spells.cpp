@@ -160,6 +160,8 @@ void Mob::CastSpell(Spell* spell, TSpellID target_id, int16 slot, int32 cast_tim
 	//Instant casting. No timer is needed so we get into SpellFinished directly.
 	if(cast_time == 0)
 	{
+		if(IsNPC())
+			CastToNPC()->SetIsCasting(false);
 		SpellFinished(spell, target_id, slot,inventorySlot);
 		return;
 	}
@@ -282,7 +284,7 @@ void Mob::SpellFinished(Spell* spell, int32 target_id, int16 slot,int16 inventor
 	if(target)
 	{
 		//Yeahlight: Restrictions for NPC casting (range)
-		if(this->IsNPC() && this->CastToNPC()->fdistance(GetX(), GetY(), target->GetX(), target->GetY()) > spell->GetSpellRange())
+		if(this->IsNPC() && !weaponProc && this->CastToNPC()->fdistance(GetX(), GetY(), target->GetX(), target->GetY()) > spell->GetSpellRange())
 		{
 			InterruptSpell();
 			return;
@@ -2130,6 +2132,9 @@ void Mob::InterruptSpell(bool fizzle, bool consumeMana)
 	const char* InterruptedMessage = !fizzle ? "Your spell was interrupted!" : "Your spell fizzles!";
 	this->hitWhileCasting = false;
 	spellend_timer->Disable();
+	//An NPC flagged as casting does not fight
+	if(IsNPC())
+		CastToNPC()->SetIsCasting(false);
 
 	//Yeahlight: Interruption stems from a spell casting mistake (casting on a corpse, casting sow indoors, etc.)
 	if(consumeMana)

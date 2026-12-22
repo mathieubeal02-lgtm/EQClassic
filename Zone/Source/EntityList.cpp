@@ -490,7 +490,17 @@ void EntityList::AESpell(Mob* caster, float x, float y, float z, float dist, Spe
 						//Yeahlight: Caster is an NPC
 						if(caster->IsNPC())
 						{
-							//Yeahlight: TODO: Fill this out
+							//A dragon's breath takes every player and player's pet in range; other NPCs, and
+							//anybody for the spell of a charmed NPC, only if the caster fights them
+							bool fights = caster->CastToNPC()->CheckAggro(m);
+							Mob* owner = m->GetOwner();
+							bool playerSide = m->IsClient() || (owner && owner->IsClient());
+							if(m != caster && (fights || (playerSide && caster->GetOwnerID() == 0))
+								&& m->DistanceToLocation(x, y, z) <= dist && m->CheckCoordLos(m->GetX(), m->GetY(), m->GetZ(), x, y, z))
+							{
+								caster->SpellOnTarget(spell, m);
+								limit--;
+							}
 						}
 						//Yeahlight: Caster is a PC
 						else if(caster->IsClient())

@@ -381,39 +381,17 @@ bool EntityList::AddHateToCloseMobs(NPC* sender, float dist, int social)
 							}
 						}
 						//Yeahlight: This NPC has has been chosen to receive a buff from the sender
-						else if(rand()%1000 < 10 && sender->isCaster && currentmob->DistNoRoot(sender) <= (NPC_BUFF_RANGE * NPC_BUFF_RANGE))
+						else if(rand()%1000 < 10 && sender->isCaster && !sender->isCasting && currentmob->DistNoRoot(sender) <= (NPC_BUFF_RANGE * NPC_BUFF_RANGE))
 						{
 							//Yeahligher: NPC has LoS to sender
 							if(sender->CheckCoordLos(sender->GetX(), sender->GetY(), sender->GetZ(), currentmob->GetX(), currentmob->GetY(), currentmob->GetZ()))
 							{
-								Spell* spellToCast = NULL;
-								//Yeahlight: Browse the sender's buffs
-								for(int i = 0; i < 2; i++)
+								Spell* spellToCast = sender->ChooseBuff(currentmob);
+								if(spellToCast)
 								{
-									//Yeahlight: This buff slot is "null"
-									if(sender->myBuffs[i] == NULL_SPELL)
-										continue;
-									spellToCast = spells_handler.GetSpellPtr(sender->myBuffs[i]);
-									bool permit = true;
-									if(spellToCast && spellToCast->IsBuffSpell())
-									{
-										//Yeahlight: Iterate through the buff slots of the NPC
-										for(int j = 0; j < 15; j++)
-										{
-											if(currentmob->buffs[j].spell && currentmob->buffs[j].spell->IsValidSpell() && currentmob->buffs[j].spell->GetSpellID() == spellToCast->GetSpellID())
-											{
-												permit = false;
-												break;
-											}
-										}
-										//Yeahlight: NPC is a valid target for this spell from sender
-										if(permit)
-										{
-											sender->CastSpell(spellToCast, currentmob->GetID());
-											sender->mySpellCounter++;
-											return false;
-										}
-									}
+									sender->CastSpell(spellToCast, currentmob->GetID());
+									sender->mySpellCounter++;
+									return false;
 								}
 							}
 						}
@@ -437,34 +415,11 @@ bool EntityList::AddHateToCloseMobs(NPC* sender, float dist, int social)
 		//Yeahlight: 3% chance this NPC will buff itself. We do not want all the NPCs in the zone buffing at once on bootup
 		if(rand()%1000 < 30)
 		{
-			Spell* spellToCast = NULL;
-			//Yeahlight: Browse the sender's buffs
-			for(int i = 0; i < 2; i++)
+			Spell* spellToCast = sender->isCasting ? NULL : sender->ChooseBuff(sender);
+			if(spellToCast)
 			{
-				//Yeahlight: This buff slot is "null"
-				if(sender->myBuffs[i] == NULL_SPELL)
-					continue;
-				spellToCast = spells_handler.GetSpellPtr(sender->myBuffs[i]);
-				bool permit = true;
-				if(spellToCast && spellToCast->IsBuffSpell())
-				{
-					//Yeahlight: Iterate through the buff slots of the sender
-					for(int j = 0; j < 15; j++)
-					{
-						//Yeahlight: This NPC has this buff on already
-						if(sender->buffs[j].spell && sender->buffs[j].spell->IsValidSpell() && sender->buffs[j].spell->GetSpellID() == spellToCast->GetSpellID())
-						{
-							permit = false;
-							break;
-						}
-					}
-					//Yeahlight: This is a valid spell to cast
-					if(permit)
-					{
-						sender->CastSpell(spellToCast, sender->GetID());
-						sender->mySpellCounter++;
-					}
-				}
+				sender->CastSpell(spellToCast, sender->GetID());
+				sender->mySpellCounter++;
 			}
 		}
 	}
