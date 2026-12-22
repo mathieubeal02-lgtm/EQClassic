@@ -7,6 +7,7 @@
 // ***************************************************************
 
 #include <iostream>
+#include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -4416,53 +4417,94 @@ int16 Database::LoadZoneID(const char* zone)
 }
 
 //o--------------------------------------------------------------
-//| LoadNPCSpells; Yeahlight, Oct 23, 2008
+//| LoadNPCSpells
 //o--------------------------------------------------------------
-//| Loads the spell set for an NPC based on class and level
+//| Loads the spells an NPC may cast at its level, and the proc of
+//| its melee hits. The tables (sql/patches/026) are read once per
+//| process: they are small and every spawn needs them.
 //o--------------------------------------------------------------
-bool Database::LoadNPCSpells(int8 NPCclass, int8 NPClevel, int16 buffs[], int16 debuffs[])
+void Database::LoadNPCSpells(int32 npcTypeID, int8 npcClass, int8 level, std::vector<NPCSpell_Struct>& spells, int16& procSpell, int8& procChance)
 {
-	char errbuf[MYSQL_ERRMSG_SIZE];
-	char *query = 0;
-	MYSQL_RES *result;
-	MYSQL_ROW row;
+	struct ListEntry { NPCSpell_Struct spell; int8 minLevel; int8 maxLevel; };
+	static std::map<int32, std::vector<ListEntry> > lists;
+	static std::map<int32, std::pair<int16, int8> > procs;
+	static std::map<int32, int32> listOfNPC;
+	static bool loaded = false;
 
-	//Yeahlight: "Null" the spell sets
-	for(int i = 0; i < 4; i++)
+	if(!loaded)
 	{
-		buffs[i] = NULL_SPELL;
-		debuffs[i] = NULL_SPELL;
-	}
+		loaded = true;
+		char errbuf[MYSQL_ERRMSG_SIZE];
+		char *query = 0;
+		MYSQL_RES *result;
+		MYSQL_ROW row;
 
-	if (RunQuery(query, MakeAnyLenString(&query, "SELECT level, buff1, buff2, heal, gate, debuff1, debuff2, debuff3, debuff4 FROM npc_spells WHERE class = '%i'", (int16)NPCclass), errbuf, &result))
-	{
-		safe_delete_array(query);
-		while(row = mysql_fetch_row(result))
+		if(RunQuery(query, MakeAnyLenString(&query, "SELECT list_id, spell_id, type, min_level, max_level, recast, priority FROM npc_spell_lists"), errbuf, &result))
 		{
-			if((int16)NPClevel - atoi(row[0]) >= 0 && (int16)NPClevel - atoi(row[0]) < 5)
+			while(row = mysql_fetch_row(result))
 			{
-				buffs[0] = atoi(row[1]);
-				buffs[1] = atoi(row[2]);
-				buffs[2] = atoi(row[3]);
-				buffs[3] = atoi(row[4]);
-				debuffs[0] = atoi(row[5]);
-				debuffs[1] = atoi(row[6]);
-				debuffs[2] = atoi(row[7]);
-				debuffs[3] = atoi(row[8]);
-				mysql_free_result(result);
-				return true;
+				ListEntry entry;
+				entry.spell.spellID = atoi(row[1]);
+				entry.spell.type = atoi(row[2]);
+				entry.spell.recast = atoi(row[5]) > 0 ? atoi(row[5]) : 0;
+				entry.spell.priority = atoi(row[6]);
+				entry.spell.readyAt = 0;
+				entry.minLevel = atoi(row[3]);
+				entry.maxLevel = atoi(row[4]);
+				lists[atoi(row[0])].push_back(entry);
 			}
+			mysql_free_result(result);
 		}
-		mysql_free_result(result);
-		return false;
+		else
+			cerr << "Error in LoadNPCSpells query '" << query << "' " << errbuf << ": NPCs will not cast (sql/patches/026 missing?)" << endl;
+		safe_delete_array(query);
+
+		if(RunQuery(query, MakeAnyLenString(&query, "SELECT list_id, spell_id, chance FROM npc_spell_procs"), errbuf, &result))
+		{
+			while(row = mysql_fetch_row(result))
+				procs[atoi(row[0])] = std::pair<int16, int8>(atoi(row[1]), atoi(row[2]));
+			mysql_free_result(result);
+		}
+		safe_delete_array(query);
+
+		if(RunQuery(query, MakeAnyLenString(&query, "SELECT npc_id, list_id FROM npc_spell_npcs"), errbuf, &result))
+		{
+			while(row = mysql_fetch_row(result))
+				listOfNPC[atoi(row[0])] = atoi(row[1]);
+			mysql_free_result(result);
+		}
+		safe_delete_array(query);
 	}
+
+	spells.clear();
+	procSpell = NULL_SPELL;
+	procChance = 0;
+
+	int32 list = 0;
+	std::map<int32, int32>::iterator own = listOfNPC.find(npcTypeID);
+	if(npcTypeID && own != listOfNPC.end())
+		list = own->second;
 	else
 	{
-		cerr << "Error in LoadNPCSpells query '" << query << "' " << errbuf << endl;
-		safe_delete_array(query);
-		return false;
+		// lists 1 to 12: cleric, wizard, necromancer, magician, enchanter, shaman, druid, paladin,
+		// shadowknight, ranger, bard, beastlord; by class id (warrior 1 ... beastlord 15)
+		static const int8 listOfClass[16] = { 0, 0, 1, 8, 10, 9, 7, 0, 11, 0, 6, 3, 2, 4, 5, 12 };
+		list = npcClass < 16 ? listOfClass[npcClass] : 0;
 	}
-	return false;
+	if(!list)
+		return;
+
+	const std::vector<ListEntry>& entries = lists[list];
+	for(size_t i = 0; i < entries.size(); i++)
+	{
+		if(level >= entries[i].minLevel && level <= entries[i].maxLevel)
+			spells.push_back(entries[i].spell);
+	}
+	if(procs.count(list))
+	{
+		procSpell = procs[list].first;
+		procChance = procs[list].second;
+	}
 }
 
 /*

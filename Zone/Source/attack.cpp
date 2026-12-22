@@ -202,6 +202,9 @@ void Client::Heal()
 
 void Client::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_skill)
 {
+	if(IsDead())
+		return;
+
 	//Yeahlight: PC is invulnerable
 	if(IsInvulnerable())
 	{
@@ -355,7 +358,7 @@ void Client::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_sk
 		{
 			if(spells_handler.GetSpellPtr(spell_id)->GetSpellTargetType() == ST_Tap)
 			{
-				attacker->SetHP(GetHP() + damage);
+				attacker->SetHP(attacker->GetHP() + damage);
 			}
 		}
 	}
@@ -366,10 +369,10 @@ void Client::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_sk
 void Client::Death(Mob* attacker, sint32 damage, int16 spell, int8 attack_skill)
 {
 	//Yeahlight: Added to avoid multiple deaths from a double, triple or quad attack
-	if(GetHP() == -123456789)
+	if(IsDead())
 		return;
 
-	SetHP(-123456789);
+	SetHP(DEAD_HP);
 	entity_list.RemoveFromTargets(this);
 
 	zonesummon_x = -3;
@@ -411,7 +414,7 @@ void Client::Death(Mob* attacker, sint32 damage, int16 spell, int8 attack_skill)
 
 	// Harakiri event for slaying a player
 	#ifdef EMBPERL
-	if (attacker->IsNPC())
+	if (attacker && attacker->IsNPC())
 			perlParser->Event(EVENT_SLAY, attacker->GetNPCTypeID(), 0, attacker->CastToNPC(), this);
 	#endif
 }
@@ -420,10 +423,10 @@ void Client::Death(Mob* attacker, sint32 damage, int16 spell, int8 attack_skill)
 void Client::ProcessOP_Death(APPLAYER *app)
 {
 	//Yeahlight: Added to avoid multiple deaths from a double, triple or quad attack
-	if(GetHP() == -123456789)
+	if(IsDead())
 		return;
 
-	SetHP(-123456789);
+	SetHP(DEAD_HP);
 	entity_list.RemoveFromTargets(this);
 
 	zonesummon_x = -3;
@@ -823,6 +826,8 @@ void NPC::Attack(Mob* other, int Hand, bool procEligible, bool riposte)	 // Kaiy
 				if(damage != 0)
 					damage = other->AvoidDamage(this, damage, riposte);
 				other->Damage(this, damage, 0xffff, attack_skill);
+				if(damage > 0)
+					TryInnateProc(other);
 				//Yeahlight: Attack was riposted and the attack was not a riposte itself
 				if(damage == -3 && !riposte && other)
 					other->Attack(this, 13, false, true);
@@ -930,24 +935,13 @@ void NPC::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_skill
 			if(rand()%1000 < chanceToCast)
 			{
 				int16 SpellId = NULL_SPELL;
+				Spell* heal = CanUseMySpells() ? ChooseHeal(this) : NULL;
 				//Yeahlight: Heals are favored to gate 4:1 (80% chance to check for a heal over gate)
-				if(rand()%5 < 4)
-				{
-					//Yeahlight: Check for a heal
-					SpellId = myBuffs[HEAL];
-				}
-				//Yeahlight: Check for gate over heal
-				//           TODO: NPC will not gate if they are too close to their spawn or if they have allies in the area
-				else
-				{
-					//Yeahlight: Check for gate if above level 35 (we don't want nooby mobs gating).
-					//           TODO: I only remember enchanters and wizards gating, look into this
-					if(this->GetLevel() >= 35 && (this->GetClass() == ENCHANTER || this->GetClass() == WIZARD))
-						SpellId = myBuffs[GATE];
-					//Yeahlight: If this NPC does not have a gate spell, then check for a heal
-					if(SpellId == NULL_SPELL)
-						SpellId = myBuffs[HEAL];
-				}
+				if(CanUseMySpells() && (rand()%5 == 4 || !heal))
+					SpellId = GetEscapeSpell();
+				//Yeahlight: If this NPC does not have a gate spell, then check for a heal
+				if(SpellId == NULL_SPELL && heal)
+					SpellId = heal->GetSpellID();
 				//Yeahlight: A heal or a gate is available
 				if(SpellId != NULL_SPELL)
 				{
@@ -1137,7 +1131,7 @@ void NPC::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_skill
 	}
 	else if(attack_skill == 0xFF)
 	{
-		if(spell_id != 0xFFFF && spell_id != 0)
+		if(spell_id != 0xFFFF && spell_id != 0 && attacker)
 		{
 			if(spells_handler.GetSpellPtr(spell_id)->GetSpellTargetType() == ST_Tap)
 			{
@@ -1466,6 +1460,23 @@ void Mob::BreakMez()
 
 ///////////////////////////////////////////////////
 
+// Would this spell land beside the buffs it has? False too when it would take the place of one of them:
+// NPCs ask this to know whether a buff or a debuff is worth casting.
+bool Mob::CanTakeBuff(Spell* spell, Mob* caster)
+{
+	for(int i = 0; i < BUFF_COUNT; i++)
+	{
+		if(!buffs[i].spell)
+			continue;
+		if(buffs[i].spell->GetSpellID() == spell->GetSpellID()
+			|| CheckStackConflict(buffs[i].spell, buffs[i].casterlevel, spell, caster->GetLevel(), entity_list.GetMob(buffs[i].casterid), caster) != 0)
+			return false;
+	}
+	return true;
+}
+
+///////////////////////////////////////////////////
+
 // Direct damage from a spell may break the root its target is under; melee and damage over time do not
 void Mob::TryBreakRoot(Mob* attacker, int16 spell_id)
 {
@@ -1522,6 +1533,11 @@ sint32 Mob::AbsorbWithRunes(sint32 damage, int16 spell_id)
 void Mob::ChangeHP(Mob* changer, sint32 amount, int16 spell_id)
 {
 	if (IsCorpse())
+	{
+		return;
+	}
+	// a heal that lands on a player who has just died
+	if (IsClient() && CastToClient()->IsDead())
 	{
 		return;
 	}

@@ -221,13 +221,10 @@ NPC::NPC(NPCType* d, Spawn2* in_respawn, float x, float y, float z, float headin
 	emergencyFlee_timer->Disable();
 	revertFlee_timer = new Timer(1000);
 	revertFlee_timer->Disable();
-	if(Database::Instance()->LoadNPCSpells(this->GetClass(), this->GetLevel(), myBuffs, myDebuffs))
+	Database::Instance()->LoadNPCSpells(this->npctype_id, this->GetClass(), this->GetLevel(), mySpells, innateProc, innateProcChance);
+	isCaster = !mySpells.empty();
+	if(!isCaster)
 	{
-		isCaster = true;
-	}
-	else
-	{
-		isCaster = false;
 		offensiveCast_timer->Disable();
 		debuffCounterRegen_timer->Disable();
 		defensiveCast_timer->Disable();
@@ -886,14 +883,14 @@ bool NPC::Process()
 				}
 			}
 
-			//Yeahlight: NPC is engaged, is a caster and is ready to consider the option of a defensive spell (a heal) on an ally (NPC with the same pFaction) in the area
-			if(this->isCaster && defensiveCast_timer->Check() && this->myBuffs[HEAL] != NULL_SPELL && !this->isCasting && !IsDisabled() && zone->zoneAgroCounter > 1)
+			//Yeahlight: NPC is engaged, is a caster and is ready to consider the option of a defensive spell (a heal) on itself or an ally (NPC with the same pFaction) in the area
+			if(this->isCaster && defensiveCast_timer->Check() && !this->isCasting && !IsDisabled() && CanUseMySpells())
 			{
 				CheckMyDefenseCastStatus();
 			}
 
 			//Yeahlight: Casting NPC is engaged and ready to cast an offensive spell (if it is not casting already)
-			if(this->isCaster && offensiveCast_timer->Check() && !this->isCasting && !IsDisabled() && !this->nodeFocused)
+			if(this->isCaster && offensiveCast_timer->Check() && !this->isCasting && !IsDisabled() && !this->nodeFocused && CanUseMySpells())
 			{
 				CheckMyOffenseCastStatus();
 			}
@@ -2441,38 +2438,115 @@ void NPC::CheckMyAgroStatus()
 //o--------------------------------------------------------------
 void NPC::CheckMyDefenseCastStatus()
 {
+	sint32 chance = 1000 - 1000 * mySpellCounter / (this->GetLevel() / 10 + 3);
+	Mob* patient = NULL;
+	//It heals itself at half its hit points, as long as it has spells left
+	if(GetHPRatio() <= 50 && ChooseHeal(this) && rand()%1000 < chance)
+		patient = this;
 	//Yeahlight: Chance to cast a saving spell on an ally (base chance of 40%)
-	int16 chance = (1000 - (1000 * mySpellCounter/(this->GetLevel() / 10 + 3))) + 400;
-	//Yeahlight: NPC passed the condition to aid a potential ally
-	if(rand()%1000 < chance)
+	else if(rand()%1000 < chance + 400)
 	{
-		bool permit = false;
-		int16 myAlly = 0;
 		//Yeahlight: First, make sure an NPC with the same pFaction is in the area
 		for(int i = 0; i < zone->zoneAgroCounter; i++)
 		{
 			Mob* mob = entity_list.GetMob(zone->zoneAgro[i]);
-			//Yeahlight: NPCs check to heal themselves in attack.cpp
 			if(mob == NULL || !mob->IsNPC() || this->GetID() == mob->GetID())
 				continue;
 			//Yeahlight: The potential NPC exists and is in trouble
-			if(mob->GetHPRatio() <= 25 && this->GetPrimaryFactionID() == mob->CastToNPC()->GetPrimaryFactionID())
+			if(mob->GetHPRatio() <= 50 && this->GetPrimaryFactionID() == mob->CastToNPC()->GetPrimaryFactionID())
 			{
 				//Yeahlight: NPC is in range to aid their ally (Note: NPCs do NOT require LoS to cast a heal; they may heal through walls)
 				if(fdistance(GetX(), GetY(), mob->GetX(), mob->GetY()) <= NPC_BUFF_RANGE)
-				{
-					permit = true;
-					myAlly = mob->GetID();
-				}
+					patient = mob;
 			}
 		}
-		//Yeahlight: This NPC has found an ally to aid with a spell
-		if(permit)
+	}
+	Spell* heal = patient ? ChooseHeal(patient) : NULL;
+	if(heal)
+	{
+		this->CastSpell(heal, patient->GetID());
+		this->mySpellCounter++;
+	}
+}
+
+//o--------------------------------------------------------------
+//| CanUseMySpells
+//o--------------------------------------------------------------
+//| A player's summoned pet has the class of a caster without its
+//| spells; a charmed NPC keeps casting.
+//o--------------------------------------------------------------
+bool NPC::CanUseMySpells()
+{
+	return isCaster && (GetOwnerID() == 0 || IsCharmed());
+}
+
+//o--------------------------------------------------------------
+//| ChooseHeal
+//o--------------------------------------------------------------
+//| The heal this NPC would cast on that one: the highest in its
+//| list, then the most expensive. NULL if there is none.
+//o--------------------------------------------------------------
+Spell* NPC::ChooseHeal(Mob* recipient)
+{
+	Spell* best = NULL;
+	sint16 bestPriority = 0;
+	for(size_t i = 0; i < mySpells.size(); i++)
+	{
+		if(mySpells[i].type != NPCSPELL_HEAL)
+			continue;
+		Spell* spell = spells_handler.GetSpellPtr(mySpells[i].spellID);
+		if(!spell || !(spell->GetSpellTargetType() == ST_Target || (spell->GetSpellTargetType() == ST_Self && recipient == this)))
+			continue;
+		if(!best || mySpells[i].priority > bestPriority || (mySpells[i].priority == bestPriority && spell->GetSpellManaRequired() > best->GetSpellManaRequired()))
 		{
-			this->CastSpell(spells_handler.GetSpellPtr(this->myBuffs[HEAL]), myAlly);
-			this->mySpellCounter++;
+			best = spell;
+			bestPriority = mySpells[i].priority;
 		}
 	}
+	return best;
+}
+
+//o--------------------------------------------------------------
+//| ChooseBuff
+//o--------------------------------------------------------------
+//| A buff of this NPC's that the recipient does not have and that
+//| goes with those it has. NULL if there is none.
+//o--------------------------------------------------------------
+Spell* NPC::ChooseBuff(Mob* recipient)
+{
+	if(!CanUseMySpells())
+		return NULL;
+	for(size_t i = 0; i < mySpells.size(); i++)
+	{
+		if(mySpells[i].type != NPCSPELL_BUFF || mySpells[i].readyAt > Timer::GetCurrentTime())
+			continue;
+		Spell* spell = spells_handler.GetSpellPtr(mySpells[i].spellID);
+		if(!spell || !spell->IsBuffSpell() || !(spell->GetSpellTargetType() == ST_Target || (spell->GetSpellTargetType() == ST_Self && recipient == this)))
+			continue;
+		if(recipient->CanTakeBuff(spell, this))
+		{
+			mySpells[i].readyAt = Timer::GetCurrentTime() + mySpells[i].recast * 1000;
+			return spell;
+		}
+	}
+	return NULL;
+}
+
+//o--------------------------------------------------------------
+//| GetEscapeSpell
+//o--------------------------------------------------------------
+//| The gate of an NPC that is far enough from home to use it
+//o--------------------------------------------------------------
+int16 NPC::GetEscapeSpell()
+{
+	if(fdistance(GetX(), GetY(), org_x, org_y) <= 200)
+		return NULL_SPELL;
+	for(size_t i = 0; i < mySpells.size(); i++)
+	{
+		if(mySpells[i].type == NPCSPELL_ESCAPE)
+			return mySpells[i].spellID;
+	}
+	return NULL_SPELL;
 }
 
 //o--------------------------------------------------------------
@@ -2482,59 +2556,162 @@ void NPC::CheckMyDefenseCastStatus()
 //o--------------------------------------------------------------
 void NPC::CheckMyOffenseCastStatus()
 {
-	int16 chance = (1000 - (1000 * mySpellCounter/(this->GetLevel() / 10 + 3)));
+	sint32 chance = 1000 - 1000 * mySpellCounter / (this->GetLevel() / 10 + 3);
 	//Yeahlight: If this NPC has an empty counter, give them an excellent chance to cast (most likely just pulled),
 	//           otherwise, cut the chance in half (leaving the chance at 100% was triggering spells too often).
 	if(mySpellCounter == 0)
 		chance = chance * 0.85;
 	else
 		chance = chance * 0.50;
-	//Yeahlight: Percent chance to cast a debuff is derived from the number of debuffs this NPC has casted already
-	if(rand()%1000 < chance)
+
+	//Percent chance to cast is derived from the number of spells this NPC has cast already; a dragon's breath always goes off
+	Mob* victim = NULL;
+	NPCSpell_Struct* choice = ChooseOffensiveSpell(rand()%1000 >= chance, victim);
+	Spell* spell = choice ? spells_handler.GetSpellPtr(choice->spellID) : NULL;
+	if(!spell || !victim)
+		return;
+
+	choice->readyAt = Timer::GetCurrentTime() + (choice->recast ? choice->recast * 1000 : spell->Get().recast_time);
+	if(choice->priority != 0)
+		mySpellCounter++;
+	//An area spell around the caster has no range to a target
+	this->CastSpell(spell, spell->GetSpellTargetType() == ST_AECaster ? GetID() : victim->GetID());
+}
+
+//o--------------------------------------------------------------
+//| ChooseOffensiveSpell
+//o--------------------------------------------------------------
+//| Draws one of the spells this NPC can use right now, and says on
+//| whom. alwaysOnly: only those it casts whenever they are ready.
+//| The weights and conditions follow Quarm/TAKP's AI: roots, slows,
+//| debuffs and mezzes go to anybody on the hate list, the rest to
+//| its target. Pets and charming players are not done.
+//o--------------------------------------------------------------
+NPCSpell_Struct* NPC::ChooseOffensiveSpell(bool alwaysOnly, Mob*& victim)
+{
+	Mob* top = target ? target : hate_list.GetRandom();
+	Mob* other = hate_list.GetRandom();
+	NPCSpell_Struct* choice = NULL;
+	int total = 0;
+
+	for(size_t i = 0; i < mySpells.size(); i++)
 	{
-		//Yeahlight: Grab a random target on the hate list
-		Mob* victim = hate_list.GetRandom();
-		//Yeahlight: Victim exists, is within 350 damage and the NPC can see the victim with z-axis restricted LoS
-		if(victim && fdistance(GetX(), GetY(), victim->GetX(), victim->GetY()) <= 350 && CheckCoordLosNoZLeaps(GetX(), GetY(), GetZ(), victim->GetX(), victim->GetY(), victim->GetZ()))
+		NPCSpell_Struct& mine = mySpells[i];
+		if(mine.readyAt > Timer::GetCurrentTime() || (alwaysOnly && mine.priority != 0))
+			continue;
+		Spell* spell = spells_handler.GetSpellPtr(mine.spellID);
+		if(!spell || !spell->IsValidSpell())
+			continue;
+
+		Mob* who = top;
+		int weight = 0;
+		switch(mine.type)
 		{
-			bool spellFound = false;
-			int16 randomDebuff = 0;
-			int16 counter = 0;
-			Spell* spellToCast = NULL;
-			//Yeahlight: Search this NPC's debuffs
-			while(!spellFound && counter++ <= 8)
-			{
-				randomDebuff = rand()%4;
-				//Yeahlight: This debuff slot is "null"
-				if(this->myDebuffs[randomDebuff] == NULL_SPELL)
-					continue;
-				spellToCast = spells_handler.GetSpellPtr(this->myDebuffs[randomDebuff]);
-				bool permit = true;
-				if(spellToCast)
+			case NPCSPELL_NUKE:
+			case NPCSPELL_DOT:
+				weight = 40;
+				break;
+			case NPCSPELL_LIFETAP:
+				weight = GetHPRatio() < 95 ? 40 : 0;
+				break;
+			case NPCSPELL_SNARE:
+				weight = 50;
+				break;
+			case NPCSPELL_ROOT:
+				who = other;
+				weight = who && !who->IsRooted() ? 40 : 0;
+				break;
+			case NPCSPELL_SLOW:
+				who = other;
+				weight = 70;
+				break;
+			case NPCSPELL_DEBUFF:
+				who = other;
+				weight = 50;
+				break;
+			case NPCSPELL_MEZ:
+				who = other;
+				weight = who != top ? 30 : 0;
+				break;
+			case NPCSPELL_DISPEL:
+				for(int j = 0; who && j < BUFF_COUNT; j++)
 				{
-					//Yeahlight: Iterate through the buff slots of the victim
-					for(int j = 0; j < 15; j++)
-					{
-						if(victim->buffs[j].spell && victim->buffs[j].spell->IsValidSpell() && victim->buffs[j].spell->GetSpellID() == spellToCast->GetSpellID())
-						{
-							permit = false;
-							break;
-						}
-					}
-					//Yeahlight: This is a valid spell to cast
-					if(permit)
-					{
-						this->CastSpell(spellToCast, victim->GetID());
-						spellFound = true;
-						mySpellCounter++;
-					}
+					if(who->GetBuff(j).spell && who->GetBuff(j).spell->IsBeneficialSpell())
+						weight = 10;
 				}
-				//Yeahlight: Zone freeze debug
-				if(ZONE_FREEZE_DEBUG && rand()%ZONE_FREEZE_DEBUG == 1)
-					EQC_FREEZE_DEBUG(__LINE__, __FILE__);
-			}
+				break;
+			case NPCSPELL_COMBAT_BUFF:
+				who = this;
+				weight = 50;
+				break;
+		}
+		if(!who || weight == 0)
+			continue;
+
+		float distance = fdistance(GetX(), GetY(), who->GetX(), who->GetY());
+		switch(spell->GetSpellTargetType())
+		{
+			case ST_AECaster:
+				if(who == this || distance > spell->GetSpellAOERange())
+					continue;
+				break;
+			case ST_Target:
+			case ST_Tap:
+			case ST_AETarget:
+			case ST_LineOfSight:
+				if(distance > spell->GetSpellRange())
+					continue;
+				break;
+			case ST_Self:
+				if(who != this)
+					continue;
+				break;
+			default:
+				continue;
+		}
+		//Common casters keep their area spells for a crowd
+		if((spell->GetSpellTargetType() == ST_AECaster || spell->GetSpellTargetType() == ST_AETarget) && mine.priority != 0 && hate_list.GetHateListSize() < 4)
+			continue;
+		if(spell->IsBuffSpell() && !who->CanTakeBuff(spell, this))
+			continue;
+		//Yeahlight: the NPC can see the victim with z-axis restricted LoS
+		if(who != this && !CheckCoordLosNoZLeaps(GetX(), GetY(), GetZ(), who->GetX(), who->GetY(), who->GetZ()))
+			continue;
+
+		if(mine.priority == 0)
+		{
+			victim = who;
+			return &mine;
+		}
+		total += weight;
+		if(rand()%total < weight)
+		{
+			choice = &mine;
+			victim = who;
 		}
 	}
+	return choice;
+}
+
+//o--------------------------------------------------------------
+//| TryInnateProc
+//o--------------------------------------------------------------
+//| A melee hit landed: it may carry a spell (a spider's poison, a
+//| rat's disease, a ghoul's root)
+//o--------------------------------------------------------------
+void NPC::TryInnateProc(Mob* other)
+{
+	if(innateProc == NULL_SPELL || rand()%100 >= innateProcChance || !other || !other->IsAlive() || GetCastingSpell())
+		return;
+	Spell* spell = spells_handler.GetSpellPtr(innateProc);
+	if(!spell || !spell->IsValidSpell())
+		return;
+
+	//Yeahlight: Record location for spell casting
+	this->casting_spell_x_location = GetX();
+	this->casting_spell_y_location = GetY();
+	bool onItself = spell->IsBeneficialSpell() || spell->GetSpellTargetType() == ST_AECaster;
+	this->SpellFinished(spell, onItself ? GetID() : other->GetID(), SLOT_ITEMSPELL, 0, true);
 }
 
 //o--------------------------------------------------------------

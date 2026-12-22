@@ -1301,12 +1301,107 @@ namespace
 			}
 		}
 
+		// OP_Death for our id among packets
+		auto diedIn = [](const std::vector<Packet*>& g, int id) {
+			for (size_t i = 0; i < g.size(); i++)
+				if (g[i]->opcode == (int16)0x4a20 && g[i]->size >= 2 && (g[i]->pBuffer[0] | (g[i]->pBuffer[1] << 8)) == id)
+					return true;
+			return false; };
+
+		// A buff lasts what its formula gives at the caster's level (30 ticks a level for Desperate Hope,
+		// 360 at most) and its rune absorbs 200 points, 6 more per level above 16.
+		{
+			int level = at != std::string::npos && at + 56 < pp.size() ? pp[at + 56] : 0;	// level at 60, name at 4
+			uint16_t aim[2] = { (uint16_t)(st.myId ? st.myId : meId), 0 };	// ourselves, not the merchant above
+			z.Send(kClientTarget, aim, sizeof(aim));
+			got = z.Poll(500);
+			DeleteAll(got);
+			Say(z, charname, "#castspell 941");
+			got = z.Poll(1500);
+			DeleteAll(got);
+			Say(z, charname, "#showbuffs");
+			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Desperate Hope:"); });
+			std::string line = LastTexts(got);
+			int tics = 0, absorbs = 0;
+			if (HasText(got, "Desperate Hope:", &line))
+				sscanf(line.c_str() + line.find("Desperate Hope:"), "Desperate Hope: %d tics left, formula: %*d, absorbs: %d", &tics, &absorbs);
+			DeleteAll(got);
+			int wantTics = std::min(360, level * 30), wantRune = 200 + 6 * std::max(0, level - 16);
+			snprintf(b, sizeof(b), "level %d: %d ticks (want %d), absorbs %d (want %d)", level, tics, wantTics, absorbs, wantRune);
+			Step(level > 0 && (tics == wantTics || tics == wantTics - 1) && absorbs == wantRune, "buff duration", tics ? b : line);
+
+			// The rune takes the damage of a spell (Burst of Flame on ourselves; it can be resisted).
+			int left = absorbs;
+			for (int tries = 0; tries < 5 && left == absorbs; tries++)
+			{
+				Say(z, charname, "#castspell 93");
+				got = z.Poll(1500);
+				DeleteAll(got);
+				Say(z, charname, "#showbuffs");
+				got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Desperate Hope:"); });
+				line = LastTexts(got);
+				if (HasText(got, "Desperate Hope:", &line))
+					sscanf(line.c_str() + line.find("Desperate Hope:"), "Desperate Hope: %*d tics left, formula: %*d, absorbs: %d", &left);
+				DeleteAll(got);
+			}
+			snprintf(b, sizeof(b), "absorbs %d after a nuke, %d before", left, absorbs);
+			Step(left > 0 && left < absorbs, "rune absorbs", b);
+		}
+
+		// An NPC of a caster's class casts what its spell list has for its level: a level 45 wizard, set on
+		// us while nothing can hurt us (GM #invul). A town's guards come to help: it needs hit points.
+		{
+			int self = st.myId ? st.myId : meId, wizard = 0;
+			uint16_t aim[2] = { (uint16_t)self, 0 };
+			z.Send(kClientTarget, aim, sizeof(aim));
+			Say(z, charname, "#invul 1");
+			Say(z, charname, "#spawn Casttest 1 45 0 30000 - 12");	// name race level material hp gender class
+			got = Collect(z, 10000, [&](const std::vector<Packet*>&) {
+				for (size_t i = 0; i < spawns.size(); i++)
+					if (spawns[i].name.compare(0, 8, "Casttest") == 0)
+						wizard = spawns[i].id;
+				return wizard != 0; });
+			std::string said = LastTexts(got);
+			DeleteAll(got);
+			int spell = 0, casts = 0;
+			if (wizard)
+			{
+				aim[0] = (uint16_t)wizard;
+				z.Send(kClientTarget, aim, sizeof(aim));
+				got = z.Poll(500);
+				DeleteAll(got);
+				Say(z, charname, std::string("#sic ") + charname);
+				got = Collect(z, 60000, [&](const std::vector<Packet*>& g) {
+					casts = 0;
+					for (size_t i = 0; i < g.size(); i++)
+						if (g[i]->opcode == (int16)0xa920 && g[i]->size >= 6 && (g[i]->pBuffer[0] | (g[i]->pBuffer[1] << 8)) == wizard)	// BeginCast_Struct: caster id, spell id
+						{
+							spell = g[i]->pBuffer[4] | (g[i]->pBuffer[5] << 8);
+							casts++;
+						}
+					return casts >= 2; });
+				said = LastTexts(got);
+				DeleteAll(got);
+				Say(z, charname, "#kill");
+			}
+			got = z.Poll(1000);
+			DeleteAll(got);
+			aim[0] = (uint16_t)self;
+			z.Send(kClientTarget, aim, sizeof(aim));
+			Say(z, charname, "#invul 0");
+			got = z.Poll(1000);
+			DeleteAll(got);
+			snprintf(b, sizeof(b), "a level 45 wizard cast %d times, spell %d last", casts, spell);
+			Step(casts >= 2, "NPC caster", casts ? b : (wizard ? "no cast: " + said : "not spawned: " + said));
+		}
+
 		// A fear on ourselves (GM #castspell 304, "Chase the Moon", 6 ticks
 		// at level 1 already): the zone takes control (appearance 14, 102 =
 		// lose control) and gives it back (100) when the fear ends: 4 ticks at most for a player (sooner when
 		// a tick's resist check breaks it), and not at once when no fear point is found (the CI zone has
 		// no map). Meanwhile the zone runs us: our position updates (MobUpdate for our id) move once a
-		// second, though we send none.
+		// second, though we send none. After the checks above: running through the zone can get us killed.
+		bool died = false;
 		{
 			int self = st.myId ? st.myId : meId;
 			auto control = [&](const std::vector<Packet*>& g, int value) {
@@ -1361,6 +1456,10 @@ namespace
 						fy = y;
 					}
 				}
+				died = diedIn(got, self);
+				DeleteAll(got);
+				got = z.Poll(500);	// a death fades the fear first
+				died = died || diedIn(got, self);
 				DeleteAll(got);
 				if (back)
 					snprintf(b, sizeof(b), "control lost, run %.0f units by the zone (%d updates), back after %ld s (24 s at most)", run, updates, secs);
@@ -1370,47 +1469,39 @@ namespace
 			}
 		}
 
-		// A buff lasts what its formula gives at the caster's level (30 ticks a level for Desperate Hope,
-		// 360 at most) and its rune absorbs 200 points, 6 more per level above 16.
-		{
-			int level = at != std::string::npos && at + 56 < pp.size() ? pp[at + 56] : 0;	// level at 60, name at 4
-			Say(z, charname, "#castspell 941");
-			got = z.Poll(1500);
-			DeleteAll(got);
-			Say(z, charname, "#showbuffs");
-			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Desperate Hope:"); });
-			std::string line = LastTexts(got);
-			int tics = 0, absorbs = 0;
-			if (HasText(got, "Desperate Hope:", &line))
-				sscanf(line.c_str() + line.find("Desperate Hope:"), "Desperate Hope: %d tics left, formula: %*d, absorbs: %d", &tics, &absorbs);
-			DeleteAll(got);
-			int wantTics = std::min(360, level * 30), wantRune = 200 + 6 * std::max(0, level - 16);
-			snprintf(b, sizeof(b), "level %d: %d ticks (want %d), absorbs %d (want %d)", level, tics, wantTics, absorbs, wantRune);
-			Step(level > 0 && (tics == wantTics || tics == wantTics - 1) && absorbs == wantRune, "buff duration", tics ? b : line);
-
-			// The rune takes the damage of a spell (Burst of Flame on ourselves; it can be resisted).
-			int left = absorbs;
-			for (int tries = 0; tries < 5 && left == absorbs; tries++)
+		// EQBOT_DEATH=1 (the character dies): a heal that lands on a player who has just died, then a tick.
+		// The zone counted a second death, without a killer, and crashed on it.
+		auto deathCheck = [&]() {
+			if (!getenv("EQBOT_DEATH"))
+				return;
+			int self = st.myId ? st.myId : meId;
+			if (!died)
 			{
-				Say(z, charname, "#castspell 93");
-				got = z.Poll(1500);
-				DeleteAll(got);
-				Say(z, charname, "#showbuffs");
-				got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Desperate Hope:"); });
-				line = LastTexts(got);
-				if (HasText(got, "Desperate Hope:", &line))
-					sscanf(line.c_str() + line.find("Desperate Hope:"), "Desperate Hope: %*d tics left, formula: %*d, absorbs: %d", &left);
+				uint16_t aim[2] = { (uint16_t)self, 0 };
+				z.Send(kClientTarget, aim, sizeof(aim));
+				Say(z, charname, "#castspell 982");	// Cazic Touch
+				got = Collect(z, 10000, [&](const std::vector<Packet*>& g) { return diedIn(g, self); });
+				died = diedIn(got, self);
 				DeleteAll(got);
 			}
-			snprintf(b, sizeof(b), "absorbs %d after a nuke, %d before", left, absorbs);
-			Step(left > 0 && left < absorbs, "rune absorbs", b);
-		}
+			Say(z, charname, "#castspell 941");
+			got = Collect(z, 14000, [](const std::vector<Packet*>&) { return false; });	// two ticks
+			bool again = diedIn(got, self);
+			DeleteAll(got);
+			Say(z, charname, "#loc");
+			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Current Location"); });
+			bool alive = HasText(got, "Current Location");
+			DeleteAll(got);
+			Step(died && !again && alive, "heal on a dead player", !died ? "not killed by #castspell 982"
+				: again ? "died twice" : alive ? "one death, the zone still answers" : "the zone no longer answers");
+		};
 
 		// A quest NPC answers a hail (the zone's Perl quests work).
 		const char* hailName = getenv("EQBOT_HAIL") ? getenv("EQBOT_HAIL") : "Brohan_Ironforge";
 		if (strcmp(hailName, "-") == 0)
 		{
 			printf("[ -- ] %-22s %s\n", "quest hail", "skipped (EQBOT_HAIL=-)");
+			deathCheck();
 			g_spawns = 0;
 			z.Disconnect();
 			return failures ? 1 : 0;
@@ -1451,6 +1542,7 @@ namespace
 			DeleteAll(got);
 		}
 
+		deathCheck();
 		g_spawns = 0;
 		z.Disconnect();
 		return failures ? 1 : 0;

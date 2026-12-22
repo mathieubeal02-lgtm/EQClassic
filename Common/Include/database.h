@@ -28,6 +28,23 @@
 #include "../../Zone/Include/Debug.hpp"		// Cofruben: 17/08/08.
 #include "../../Zone/Include/skills.h"		// Cofruben: 17/08/08.
 #include "MiscFunctions.h"
+
+// What an NPC casts a spell for: the type column of npc_spell_lists (EQEmu's values)
+enum NPCSpellType
+{
+	NPCSPELL_NUKE = 1, NPCSPELL_HEAL = 2, NPCSPELL_ROOT = 4, NPCSPELL_BUFF = 8, NPCSPELL_ESCAPE = 16, NPCSPELL_PET = 32,
+	NPCSPELL_LIFETAP = 64, NPCSPELL_SNARE = 128, NPCSPELL_DOT = 256, NPCSPELL_DISPEL = 512, NPCSPELL_COMBAT_BUFF = 1024,
+	NPCSPELL_MEZ = 2048, NPCSPELL_CHARM = 4096, NPCSPELL_SLOW = 8192, NPCSPELL_DEBUFF = 16384
+};
+
+struct NPCSpell_Struct
+{
+	int16	spellID;
+	int16	type;		// NPCSpellType
+	int16	recast;		// seconds, 0 = the spell's own
+	sint16	priority;	// 0: cast whenever it is ready (a dragon's breath)
+	int32	readyAt;	// Timer::GetCurrentTime() from which it can be cast again
+};
 #include "Mutex.h"
 #include "EQPacketManager.h"
 #include "packet_functions.h"
@@ -297,7 +314,8 @@ public:
 	bool	LoadPatrollingNodes(int16 zoneID);
 	//Yeahlight: End Patrolling Nodes
 
-	bool	LoadNPCSpells(int8 NPCclass, int8 NPClevel, int16 buffs[], int16 debuffs[]);
+	// The spells an NPC of this level may cast (its own list, or its class's) and what its hits may set off
+	void	LoadNPCSpells(int32 npcTypeID, int8 npcClass, int8 level, std::vector<NPCSpell_Struct>& spells, int16& procSpell, int8& procChance);
 
 	//Wizzel: Boats (Not all are used ATM)
 	/*bool	AddPlayerToBoat(char* name, int8 boat_id);

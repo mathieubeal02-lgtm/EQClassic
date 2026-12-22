@@ -353,6 +353,7 @@ public:
 	void			BuffFadeBySlot(int slot, bool iRecalcBonuses, bool wornOffMessage = true);
 	sint32			AbsorbWithRunes(sint32 damage, int16 spell_id);
 	void			BreakMez();
+	bool			CanTakeBuff(Spell* spell, Mob* caster);
 	void			TryBreakRoot(Mob* attacker, int16 spell_id);
 	void			BuffFadeByEffect(TSpellEffect effect);
 	void			BuffFadeAll()					{ this->BuffFade(NULL); }

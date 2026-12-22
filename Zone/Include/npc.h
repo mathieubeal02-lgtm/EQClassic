@@ -111,6 +111,12 @@ public:
 	int16	GetPatrolID() {return myPathGrid;}
 
 	void	SetIsCasting(bool casting) {isCasting = casting;}
+	bool	CanUseMySpells();
+	Spell*	ChooseBuff(Mob* recipient);
+	Spell*	ChooseHeal(Mob* recipient);
+	int16	GetEscapeSpell();
+	NPCSpell_Struct*	ChooseOffensiveSpell(bool alwaysOnly, Mob*& victim);
+	void	TryInnateProc(Mob* other);
 
 	bool	IsFleeing() {return fleeing;}
 
@@ -324,8 +330,9 @@ protected:
 	bool	requiresNewPath;
 	bool	preventPatrolling;
 
-	int16	myBuffs[4];
-	int16	myDebuffs[4];
+	std::vector<NPCSpell_Struct> mySpells;	// what it may cast at its level (npc_spell_lists)
+	int16	innateProc;				// spell its melee hits may set off (NULL_SPELL: none)
+	int8	innateProcChance;		// percent
 	bool	isCaster;
 	Timer*	offensiveCast_timer;
 	bool	isCasting;

@@ -2440,6 +2440,9 @@ int32 Mob::GetLevelRegen()
 //Yeahlight: TODO: I recall something in EQ along the lines of "If your target is diseased (disease based DoT), your target no longer gets their regen bonus"
 void Mob::DoHPRegen(int32 expected_new_hp)
 {
+	if(IsClient() && CastToClient()->IsDead())
+		return;
+
 	CalcMaxHP();
 	CalcMaxMana();
 	TicProcess();

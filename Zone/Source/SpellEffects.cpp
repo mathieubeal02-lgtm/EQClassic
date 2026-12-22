@@ -255,6 +255,8 @@ void Mob::SpellEffect(Mob* caster, Spell* spell, int8 caster_level, bool partial
 			{
 				if(IsClient())
 					CastToClient()->GoToBind();
+				else if(IsNPC())
+					CastToNPC()->GoToBind();
 				CAST_CLIENT_DEBUG_PTR(caster)->Log(CP_SPELL, "Mob::SpellEffect(spell_name = %s): You casted a gate spell, amount: %i.", spell->GetSpellName(), amount);
 				break;
 			}

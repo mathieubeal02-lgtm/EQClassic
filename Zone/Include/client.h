@@ -103,6 +103,10 @@ public:
 	void	Heal();
 	void	Damage(Mob* other, sint32 damage, int16 spell_id, int8 attack_skill = 0x04);
 	void	Death(Mob* other, sint32 damage, int16 spell_id = 0xFFFF, int8 attack_skill = 0x04);
+	// Dead, and on the way to the bind point: Death() leaves the hit points far below zero until the
+	// player has left the zone. Nothing heals, hurts or kills them again in the meantime.
+	bool	IsDead() { return GetHP() <= DEAD_HP / 2; }
+	static const sint32 DEAD_HP = -123456789;
 	void	MakeCorpse();
 	sint32	SetMana(sint32 amount);
 
