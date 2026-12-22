@@ -10,6 +10,9 @@ extern Zone* zone;
 
 Object::Object(int16 type, int16 ItemID, float YPos, float XPos, float ZPos, int8 Heading, char ObjectName[6], bool clientDrop)
 {
+	groundSpawn = false;
+	taken = false;
+	respawn_timer.Disable();
 	itemid = ItemID;
 	dropid = 0;
 	ypos = YPos;
@@ -36,6 +39,9 @@ Object::Object(int16 type, int16 ItemID, float YPos, float XPos, float ZPos, int
 //Overloaded constructor to take an object struct as read from the db.
 Object::Object(Object_Struct* os, int16 type, bool clientDrop)
 {
+	groundSpawn = false;
+	taken = false;
+	respawn_timer.Disable();
 	itemid = os->itemid;
 	dropid = os->dropid;
 	this->itemporp.stack_size = os->stack_size;
@@ -73,6 +79,9 @@ Object::Object(Object_Struct* os, int16 type, bool clientDrop)
 //Yeahlight: Overloaded constructor for coin objects
 Object::Object(DropCoins_Struct* dc, int16 type, bool clientDrop)
 {
+	groundSpawn = false;
+	taken = false;
+	respawn_timer.Disable();
 	memset(stationItemProperties, 0, sizeof(stationItemProperties));
 	memset(stationItems, 0, sizeof(stationItems));
 	memset(bagitems, 0, sizeof(bagitems));
@@ -105,6 +114,9 @@ Object::Object(DropCoins_Struct* dc, int16 type, bool clientDrop)
 //Yeahlight: Overloaded constructor for item objects
 Object::Object(Item_Struct* item, float x, float y, float z, Client* client, int8 slot, int16 type, bool clientDrop)
 {
+	groundSpawn = false;
+	taken = false;
+	respawn_timer.Disable();
 	memset(stationItemProperties, 0, sizeof(stationItemProperties));
 	memset(stationItems, 0, sizeof(stationItems));
 	memset(bagitems, 0, sizeof(bagitems));
@@ -149,6 +161,54 @@ Object::Object(Item_Struct* item, float x, float y, float z, Client* client, int
 	}
 }
 
+// An item lying on the ground, from the ground_spawns table
+Object::Object(const GroundSpawn_Struct& gs)
+{
+	memset(stationItemProperties, 0, sizeof(stationItemProperties));
+	memset(stationItems, 0, sizeof(stationItems));
+	memset(bagitems, 0, sizeof(bagitems));
+	memset(bagitemporp, 0, sizeof(bagitemporp));
+	memset(&itemporp, 0, sizeof(itemporp));
+	itemporp.stack_size = 1;
+	itemid = gs.itemid;
+	dropid = 0;
+	heading = (int8)(int)gs.heading;
+	memcpy(objectname, gs.objectname, sizeof(objectname));
+	objecttype = OT_DROPPEDITEM;
+	isCoin = false;
+	droppedItem = false;
+	expire_timer = new Timer(DROPPED_ITEM_DURATION);
+	expire_timer->Disable();
+	groundSpawn = true;
+	taken = false;
+	respawn_timer.Disable();
+	spawnData = gs;
+	PlaceGroundSpawn();
+}
+
+// Its spot, or a random one of its box, on the ground there
+void Object::PlaceGroundSpawn()
+{
+	xpos = spawnData.min_x + (spawnData.max_x - spawnData.min_x) * ((float)rand() / RAND_MAX);
+	ypos = spawnData.min_y + (spawnData.max_y - spawnData.min_y) * ((float)rand() / RAND_MAX);
+	zpos = spawnData.z;
+	if(spawnData.min_x == spawnData.max_x && spawnData.min_y == spawnData.max_y)
+		return;
+	if(!zone || !zone->map)
+		return;
+	NodeRef pnode = zone->map->SeekNode(zone->map->GetRoot(), xpos, ypos);
+	if(pnode == NODE_NONE)
+		return;
+	VERTEX from;
+	from.x = xpos;
+	from.y = ypos;
+	from.z = spawnData.z + 10;
+	VERTEX hit;
+	float ground = zone->map->FindBestZ(pnode, from, &hit, NULL);
+	if(ground != -999999)
+		zpos = ground;
+}
+
 Object::~Object()
 {
 	safe_delete(expire_timer);
@@ -172,6 +232,16 @@ bool Object::Process()
 			}
 		}
 		return false;
+	}
+	// A ground spawn is back
+	if(taken && respawn_timer.Check(false))
+	{
+		respawn_timer.Disable();
+		PlaceGroundSpawn();
+		taken = false;
+		APPLAYER app;
+		CreateSpawnPacket(&app);
+		entity_list.QueueClients(0, &app, false);
 	}
 	return true;
 }
@@ -256,6 +326,12 @@ bool Object::HandleClick(Client* sender, APPLAYER* app)
 	{
 		case OT_DROPPEDITEM:
 		{
+			// Somebody was faster: the client still wants its answer
+			if(taken)
+			{
+				sender->QueuePacket(app);
+				return false;
+			}
 			if(this->isCoin)
 			{
 				//Yeahlight: Money can never be rejected on pick up, so get rid of the object spawn immediately
@@ -307,6 +383,12 @@ bool Object::HandleClick(Client* sender, APPLAYER* app)
 						*/
 					}
 				}
+			}
+			if(groundSpawn)
+			{
+				taken = true;
+				respawn_timer.Start(spawnData.respawn_ms);
+				return false;
 			}
 			entity_list.RemoveEntity(this->GetID());
 			return true;

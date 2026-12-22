@@ -3630,6 +3630,42 @@ bool Database::LoadObjects(vector<Object_Struct*>* object_list, char* zonename)
 	return false;
 }
 
+// The items lying on the ground of a zone, one entry per item (amount of them for a row)
+bool Database::LoadGroundSpawns(const char* zonename, std::vector<GroundSpawn_Struct>& spawns)
+{
+	char errbuf[MYSQL_ERRMSG_SIZE];
+	char* query = 0;
+	MYSQL_RES *result;
+	MYSQL_ROW row;
+
+	if(!RunQuery(query, MakeAnyLenString(&query, "SELECT min_x, max_x, min_y, max_y, z, heading, itemid, objectname, amount, respawn_seconds "
+		"FROM ground_spawns WHERE short_name = '%s'", SQLEscape(zonename).c_str()), errbuf, &result))
+	{
+		cerr << "LoadGroundSpawns failed: '" << query << "' " << errbuf << endl;
+		safe_delete_array(query);
+		return false;
+	}
+	safe_delete_array(query);
+	while(row = mysql_fetch_row(result))
+	{
+		GroundSpawn_Struct gs;
+		memset(&gs, 0, sizeof(gs));
+		gs.min_x = (float)atof(row[0]);
+		gs.max_x = (float)atof(row[1]);
+		gs.min_y = (float)atof(row[2]);
+		gs.max_y = (float)atof(row[3]);
+		gs.z = (float)atof(row[4]);
+		gs.heading = (float)atof(row[5]);
+		gs.itemid = (int16)atoi(row[6]);
+		strncpy(gs.objectname, row[7], sizeof(gs.objectname) - 1);
+		gs.respawn_ms = (int32)atoi(row[9]) * 1000;
+		for(int i = 0; i < atoi(row[8]); i++)
+			spawns.push_back(gs);
+	}
+	mysql_free_result(result);
+	return true;
+}
+
 	/********************************************************************
 	 *                        Tazadar - 06/01/08                        *
 	 ********************************************************************

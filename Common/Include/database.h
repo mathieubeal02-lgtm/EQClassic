@@ -69,6 +69,16 @@ struct ZonePoint;
 // IE: decaytime 1 54 = Levels 1 through 54
 //     decaytime 55 100 = Levels 55 through 100
 // It will always put the LAST time for the level (I think) from the Database
+// An item lying on the ground of a zone (table ground_spawns): back respawn_ms after it was taken, at a
+// random place of its box when it has one.
+struct GroundSpawn_Struct
+{
+	float	min_x, max_x, min_y, max_y, z, heading;
+	int16	itemid;
+	char	objectname[16];
+	int32	respawn_ms;
+};
+
 struct npcDecayTimes_Struct {
 	int16 minlvl;
 	int16 maxlvl;
@@ -120,6 +130,7 @@ public:
 	bool	LoadPlayerCorpses(char* zonename);
 	bool	LoadDoorData(LinkedList<Door_Struct*>* door_list, char* zonename);
 	bool	LoadObjects(vector<Object_Struct*>* object_list, char* zonename);
+	bool	LoadGroundSpawns(const char* zonename, std::vector<GroundSpawn_Struct>& spawns);
 	int32	getZoneShutDownDelay(char* short_name);
 	// Zones whose short name starts like `part` or whose long name contains it: "soldungb (Nagafen's Lair), ...".
 	std::string	FindZoneNames(const char* part, int max_zones = 6);
