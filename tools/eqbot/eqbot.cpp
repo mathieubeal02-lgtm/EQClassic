@@ -2480,6 +2480,9 @@ namespace
 				return false;
 			return !(faction.count(id) && faction[id] > 0);
 		};
+		// what a group has no chance against either: its members keep away too (they walked up to a level
+		// 27 skeleton at level 5, came back from their bind point to the same place, and died again)
+		auto isDeadly = [&](int id) { return mobs[id].level >= myLevel + 6 && isDanger(id); };
 		auto nearDanger = [&](float x, float y) {
 			for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				if (fabsf(it->second.x - x) < 60 && fabsf(it->second.y - y) < 60 && isDanger(it->first))
@@ -2542,7 +2545,7 @@ namespace
 				sit(false);
 				target = from;
 				state = Seek;	// so that the change is logged
-				if (!member && isDanger(from))
+				if (member ? isDeadly(from) : isDanger(from))
 				{
 					// a named far above us: no fight to win, run to the camp (its guards), or
 					// straight away from it when we are already there
@@ -2561,6 +2564,8 @@ namespace
 			}
 		};
 
+		std::map<std::pair<int, int>, int> floodCount;	// (opcode, spawn) -> packets this second
+		long floodSince = NowMs(), lastFlood = 0;
 		while (NowMs() < deadline && state != Dead)
 		{
 			long tickEnd = NowMs() + 250;
@@ -2568,6 +2573,36 @@ namespace
 			{
 				std::vector<Packet*> got = z.Poll((int)(tickEnd - NowMs()));
 				if (!got.empty()) lastPacket = NowMs();
+				// a flood: the zone tells the same thing hundreds of times a second (whom about: the packet's
+				// first spawn id, wherever it is one we know)
+				for (size_t i = 0; i < got.size(); i++)
+				{
+					const unsigned char* b = got[i]->pBuffer;
+					int about = 0;
+					for (size_t o = 0; o + 2 <= got[i]->size && o <= 4 && !about; o += 2)
+						if (mobs.count(b[o] | (b[o + 1] << 8)) || players.count(b[o] | (b[o + 1] << 8)))
+							about = b[o] | (b[o + 1] << 8);
+					floodCount[std::make_pair((int)got[i]->opcode, about)]++;
+				}
+				if (NowMs() - floodSince >= 1000)
+				{
+					std::pair<int, int> top(0, 0);
+					int most = 0, all = 0;
+					for (std::map<std::pair<int, int>, int>::iterator it = floodCount.begin(); it != floodCount.end(); ++it)
+					{
+						all += it->second;
+						if (it->second > most) { most = it->second; top = it->first; }
+					}
+					if (most >= 100 && NowMs() - lastFlood > 5000)
+					{
+						Anomaly(charname, st.zone, "packet_flood", "opcode=0x%04x per_s=%d of=%d target=%s(%d) level=%d", top.first, most, all,
+						        mobs.count(top.second) ? mobs[top.second].name.c_str() : players.count(top.second) ? players[top.second].name.c_str() : "-",
+						        top.second, mobs.count(top.second) ? mobs[top.second].level : 0);
+						lastFlood = NowMs();
+					}
+					floodCount.clear();
+					floodSince = NowMs();
+				}
 				for (size_t i = 0; i < got.size(); i++)
 				{
 					const Packet* p = got[i];
@@ -3086,14 +3121,14 @@ namespace
 			// a dangerous NPC roams close (3 levels above us or more, not a guard, not known friendly):
 			// step away before it notices us, as a player keeping an eye on a named that wanders
 			bool avoided = false;
-			if (!member && !underAttack && (state == Seek || state == Rest))
+			if (!underAttack && (state == Seek || state == Rest))
 			{
 				int dangerId = 0;
 				float nearest = 70;
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
 					float d = sqrtf((it->second.x - meX) * (it->second.x - meX) + (it->second.y - meY) * (it->second.y - meY));
-					if (d < nearest && isDanger(it->first)) { nearest = d; dangerId = it->first; }
+					if (d < nearest && (member ? isDeadly(it->first) : isDanger(it->first))) { nearest = d; dangerId = it->first; }
 				}
 				if (dangerId)
 				{
@@ -3529,9 +3564,11 @@ namespace
 			while (!deaths.empty() && NowMs() - deaths.front() > 600000) deaths.erase(deaths.begin());
 			if (deaths.size() >= 3)
 				Anomaly(charname, "-", "death_loop", "deaths_in_10_min=%d", (int)deaths.size());
-			// the zone moves the dead to their bind point; a new login finds them there
-			BotLog(charname, "-", "action=Respawn wait=15");
-			long until = NowMs() + 15000;
+			// the zone moves the dead to their bind point; a new login finds them there. Killed twice in ten
+			// minutes: what did it still roams there (or followed us), so take a break as a player would
+			int wait = deaths.size() >= 2 ? 300 : 15;
+			BotLog(charname, "-", "action=Respawn wait=%d", wait);
+			long until = NowMs() + wait * 1000L;
 			while (NowMs() < until && NowMs() < deadline)
 			{
 				struct timeval tv = { 0, 200000 };
@@ -3741,7 +3778,10 @@ namespace
 			float feet = map.Feet(meX, meY, meZ, zAbove);
 			while (NowMs() - start < 600000 && confirmed.empty() && !killed)
 			{
-				std::vector<Packet*> got = z->Poll(250);
+				// the whole quarter second, not until the first packet: a position sent per packet received, with two
+				// bots on the road, was a loop between them (each position is relayed to the other) that reached
+				// 800 positions a second for every player in the zone
+				std::vector<Packet*> got = z->PollFor(250);
 				for (size_t i = 0; i < got.size(); i++)
 				{
 					const Packet* p = got[i];
@@ -3953,7 +3993,7 @@ namespace
 			walker.Reset();
 			while (NowMs() - walkStart < 240000)	// to it (round what stands in the way, with a map), 20 units a second, stop 4 away
 			{
-				{ std::vector<Packet*> g = z->Poll(250); DeleteAll(g); }
+				{ std::vector<Packet*> g = z->PollFor(250); DeleteAll(g); }	// the whole time, as on the road
 				long now = NowMs();
 				float dx = mer.x - meX, dy = mer.y - meY, d = sqrtf(dx * dx + dy * dy), step = 20.0f * (now - last) / 1000.0f;
 				last = now;
