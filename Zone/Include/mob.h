@@ -408,6 +408,7 @@ public:
 	bool			FindType(int8 type);
 	float			FindGroundZ(float new_x, float new_y, float z_offset = 0.0);
 	float			FindGroundZWithZ(float new_x, float new_y, float new_z, float z_offset = 0.0);
+	float			GroundZOr(float new_x, float new_y, float z_offset, float otherwise);
 	Node*			findClosestNode(Mob* mob, bool parse = false);
 	PATH_STATUS		findMyPath(Node* start, Node* end, bool doNotMove = false);
 	bool			findMyPreprocessedPath(Node* start, Node* end, bool parser = false);

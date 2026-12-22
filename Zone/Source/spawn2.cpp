@@ -65,7 +65,7 @@ Spawn2::Spawn2(int32 in_spawn2_id, int32 spawngroup_id, float in_x, float in_y, 
 				if(tempX < zone->roamBoxes[i].max_x && tempX > zone->roamBoxes[i].min_x && tempY < zone->roamBoxes[i].max_y && tempY > zone->roamBoxes[i].min_y)
 				{
 					//Yeahlight: Old location has elevated LoS to new location 
-					if(entity->CheckCoordLos(tempX, tempY, tempZ + 5, GetX(), GetY(), GetZ() + 75))
+					if(tempZ != -999999 && entity->CheckCoordLos(tempX, tempY, tempZ + 5, GetX(), GetY(), GetZ() + 75))
 					{
 						permit = true;
 						myRoamBox = i;
