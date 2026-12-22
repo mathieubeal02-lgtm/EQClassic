@@ -501,6 +501,80 @@ namespace Combat
 		return meditateSkill > 1 ? 4 + meditateSkill / 15 : 3;
 	}
 
+	int SpellBuffTics(int formula, int duration, int casterLevel)
+	{
+		int tics;
+		switch (formula)
+		{
+			case 1: tics = casterLevel >= 2 ? casterLevel / 2 : 1; break;
+			case 2: tics = (casterLevel >= 2 ? casterLevel / 2 : 1) + 5; break;
+			case 3: tics = casterLevel * 30; break;
+			case 4: tics = 50; break;
+			case 5: tics = 2; break;
+			case 6: tics = casterLevel / 2 + 2; break;
+			case 7: tics = casterLevel; break;
+			case 8: tics = casterLevel + 10; break;
+			case 9: tics = casterLevel * 2 + 10; break;
+			case 10: tics = casterLevel * 3 + 10; break;
+			case 11: tics = (casterLevel + 3) * 30; break;
+			case 12: tics = casterLevel >= 4 ? casterLevel / 4 : 1; break;
+			case 50: return -1;
+			default: return 0;
+		}
+		return duration > 0 && duration < tics ? duration : tics;
+	}
+
+	// perLevel for each level above from
+	static int above(int casterLevel, int from, int perLevel)
+	{
+		return casterLevel > from ? (casterLevel - from) * perLevel : 0;
+	}
+
+	int SpellEffectValue(int formula, int base, int max, int casterLevel, int ticsElapsed, bool slow)
+	{
+		int bonus;
+		switch (formula)
+		{
+			case 100: bonus = 0; break;
+			case 101: bonus = casterLevel / 2; break;
+			case 102: bonus = casterLevel; break;
+			case 103: bonus = casterLevel * 2; break;
+			case 104: bonus = casterLevel * 3; break;
+			case 105: bonus = casterLevel * 4; break;
+			case 107: bonus = -ticsElapsed; break;
+			case 108: bonus = -2 * ticsElapsed; break;
+			case 109: bonus = casterLevel / 4; break;
+			case 110: bonus = casterLevel / 6; break;
+			case 111: bonus = above(casterLevel, 16, 6); break;
+			case 112: bonus = above(casterLevel, 24, 8); break;
+			case 113: bonus = above(casterLevel, 34, 10); break;
+			case 114: bonus = above(casterLevel, 44, 15); break;
+			case 115: bonus = above(casterLevel, 15, 7); break;
+			case 116: bonus = above(casterLevel, 24, 10); break;
+			case 117: bonus = above(casterLevel, 34, 13); break;
+			case 118: bonus = above(casterLevel, 44, 20); break;
+			case 119: bonus = casterLevel / 8; break;
+			case 120: bonus = -5 * ticsElapsed; break;
+			case 121: bonus = casterLevel / 3; break;
+			case 122: bonus = -12 * ticsElapsed; break;
+			default: bonus = formula < 100 ? casterLevel * formula : 0; break;
+		}
+		int value = base < 0 ? -base : base;
+		int cap = max < 0 ? -max : max;
+		if (slow)
+			value -= bonus;
+		else
+			value += bonus;
+		if (cap != 0 && value > cap)
+			value = cap;
+		return base < 0 ? -value : value;
+	}
+
+	bool SpellFormulaDecays(int formula)
+	{
+		return formula == 107 || formula == 108 || formula == 120 || formula == 122;
+	}
+
 	float MerchantPriceMultiplier(int cha, bool amiableOrBetter, bool apprehensive)
 	{
 		if (amiableOrBetter)

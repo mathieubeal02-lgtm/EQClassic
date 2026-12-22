@@ -12,6 +12,7 @@
 #include "EQCUtils.hpp"
 #include "EQCException.hpp"
 #include "moremath.h"
+#include "CombatFormulas.h"
 
 /*
 	solar:	General outline of spell casting process
@@ -204,98 +205,28 @@ bool SpellsHandler::WillSpellLand(Mob* caster, Mob* target, Spell* spell)
 
 ///////////////////////////////////////////////////
 
-sint32 SpellsHandler::CalcSpellValue(Spell* spell, int8 effect_number, int8 caster_level, int8 bardMod) {
-	/*
-		0x01 - 0x63 = level * formulaID
-
-		0x64 = min
-		0x65 = min + level / 2
-		0x66 = min + level
-		0x67 = min + level * 2
-		0x68 = min + level * 3
-		0x69 = min + level * 4
-		0x6c = min + level / 3
-		0x6d = min + level / 4
-		0x6e = min + level / 5
-		0x77 = min + level / 8
-	*/
+// ticsElapsed: ticks since the spell landed, for the few effects that weaken as they last
+sint32 SpellsHandler::CalcSpellValue(Spell* spell, int8 effect_number, int8 caster_level, int8 bardMod, int32 ticsElapsed) {
 	if(!spell) return 0;
 	int8 formula = spell->GetSpellFormula(effect_number);
 	sint16 base = spell->GetSpellBase(effect_number);
 	sint16 max = spell->GetSpellMax(effect_number);
 	TSpellEffect effect = spell->GetSpellEffectID(effect_number);
-	if (effect == SE_SummonItem) {
-		base = 0;
-		max = 20;
-	}
-	//cout << "Cast Spell: f=0x" << hex << (int) formula << dec << ", b=" << base << ", m=" << max << ", cl=" << (int) caster_level << endl;
-	sint16 ubase = abs(base);
-	sint16 result = 0;
-	switch(formula) {
-		case 0x64:
-		case 0x00: {
-			result = ubase;
-			break;
-		}
-		case 0x65: {
-			result = ubase + (caster_level / 2);
-			break;
-		}
-		case 0x66: {
-			result = ubase + caster_level;
-			break;
-		}
-		case 0x67: {
-			result = ubase + (caster_level * 2);
-			break;
-		}
-		case 0x68: {
-			result = ubase + (caster_level * 3);
-			break;
-		}
-		case 0x69: {
-			result = ubase + (caster_level * 4);
-			break;
-		}
-		case 0x6c: {
-			result = ubase + (caster_level / 3);
-			break;
-		}
-		case 0x6d: {
-			result = ubase + (caster_level / 4);
-			break;
-		}
-		case 0x6e: {
-			result = ubase + (caster_level / 5);
-			break;
-		}
-		case 0x77: {
-			result = ubase + (caster_level / 8);
-			break;
-		}
-
-		// Pinedepain // Adding a new formula
-		case 0x79:
-			{
-				result = ubase + (caster_level / 3);
-				break;
-			}
-		default: {
-			if (formula < 100) {
-				result = ubase + (caster_level * formula);
-				break;
-			}
-			else {
-				cout << "Unknown spell formula. b=" << base << ", m=" << max << ", f=0x" << hex << (int) formula << dec << endl;
-				break;
-			}
-		}
-	}
+	// The base of a summon is the item's ID: what is worked out here is how many. Formulas under 100 are
+	// the number itself (Abundant Food: 4), the others grow with the level (Cornucopia: 1 per 6 levels)
+	if (effect == SE_SummonItem)
+		return formula < 100 ? formula : Combat::SpellEffectValue(formula, 0, max > 0 ? max : 20, caster_level, 0, false);
+	bool slow = effect == SE_AttackSpeed && base > 0 && base < 100;
+	sint32 res;
 	// Pinedepain // If there's a bard mod, obviously we're a bard so we can apply the bonus
 	if (bardMod)
-		result = (int)result*bardMod/10;
-
-	sint32 res = (result >= max && max != 0) ? max * sign(base) : result * sign(base);
+	{
+		res = Combat::SpellEffectValue(formula, base, 0, caster_level, ticsElapsed, slow) * bardMod / 10;
+		if (max != 0 && abs(res) > abs(max))
+			res = abs(max) * sign((int)base);
+	}
+	else
+		res = Combat::SpellEffectValue(formula, base, max, caster_level, ticsElapsed, slow);
 
 	if(effect == SE_ArmorClass && spell->IsBeneficialSpell()) {
 		res = AproximateSpellAC(res);	// Cofruben: only beneficial spells?
@@ -325,56 +256,21 @@ Spell* SpellsHandler::GetSpellByName(const char* spell_name) {
 //			 buff will remain. Remember that there're evil buffs, like snare.
 sint32 SpellsHandler::CalcSpellBuffTics(Mob* caster, Mob* target, Spell* spell) {
 	if (!spell) return -1;
-	uint8 caster_level = caster ? caster->GetLevel() : 1;
-	const TBuffDurationFormula	buff_duration_formula	= spell->GetSpellBuffDurationFormula();
-	int32						buff_duration			= spell->GetSpellBuffDuration();
-	if (buff_duration > 0) return buff_duration;	// Time already given? ;)
-	// Now we've to calculate the time it'll remain, since it's not given.
-	switch (buff_duration_formula) {
-		case BDF_Zero: {
-			return 0;
-		}
-		case BDF_LevelDiv2:
-		case BDF_LevelDiv2_: {
-			return (sint32) (caster_level / 2);
-		}
-		case BDF_LevelDiv2Plus1: {
-			return (sint32) (caster_level / 2 + 1);
-		}
-		case BDF_Duration1:
-		case BDF_Duration2:
-		case BDF_Duration3: {
-			if (buff_duration == 0) {
-				EQC::Common::PrintF(CP_CLIENT, "Spell \"%s\" has unknown duration for formula %i, using 10 tics as default\n", spell->GetSpellName(), buff_duration_formula);
-				return 10;
-			}
-			return buff_duration;
-		}
-		case BDF_3: {
-			return 3;
-		}
-		case BDF_LevelMult10: {
-			return (sint32) (caster_level * 10);
-		}
-		case BDF_LevelMult10Plus10: {
-			return (sint32) (caster_level * 10 + 10);
-		}
-		case BDF_LevelMult2Plus10: {
-			return (sint32) (caster_level * 2 + 10);
-		}
-		case BDF_LevelMult3Plus10: {
-			return (sint32) (caster_level * 3 + 10);
-		}
-		case BDF_Permanent: {
-			return 32767;		// Doesn't matter anyways.
-		}
-		default: {
-			if (caster && caster->IsClient())
-				caster->CastToClient()->Message(BLACK, "Buff duration formula for spell \"%s\" unknown: %i", spell->GetSpellName(), buff_duration_formula);
-		}
+	return CalcSpellBuffTics(caster ? caster->GetLevel() : 1, spell);
+}
 
-	}
-	return buff_duration;
+///////////////////////////////////////////////////
+
+// The spell's own duration only caps what its formula gives at the caster's level
+sint32 SpellsHandler::CalcSpellBuffTics(int8 caster_level, Spell* spell) {
+	if (!spell) return -1;
+	const int formula = spell->GetSpellBuffDurationFormula();
+	if (formula == BDF_Permanent)
+		return 32767;		// Doesn't matter anyways.
+	// Songs: the client counts 2 and drops them on the tick after, the third
+	if (formula == BDF_3 && spell->GetSpellBuffDuration() == 0)
+		return 3;
+	return Combat::SpellBuffTics(formula, spell->GetSpellBuffDuration(), caster_level);
 }
 
 ///////////////////////////////////////////////////
@@ -408,13 +304,26 @@ bool SpellsHandler::HandleBuffSpellEffects(Mob* caster, Mob* target, Spell* spel
 		target->GetBuff(free_slot).ticsremaining = tics;
 		target->GetBuff(free_slot).diseasecounters = spell->GetDiseaseCounters();
 		target->GetBuff(free_slot).poisoncounters= spell->GetPoisonCounters();
-		target->GetBuff(free_slot).damageRune = spell->GetRuneAmount();
+		target->GetBuff(free_slot).damageRune = CalcRuneAmount(spell, target->GetBuff(free_slot).casterlevel);
 		target->GetBuff(free_slot).ticked = false;
 
 		target->CalcBonuses(true, true);	// It's important to refresh our bonuses.
 	}
 
 	return true;
+}
+
+///////////////////////////////////////////////////
+
+// Damage a rune spell absorbs, cast at this level; 0 for any other spell
+sint16 SpellsHandler::CalcRuneAmount(Spell* spell, int8 caster_level)
+{
+	for(int i = 0; spell && i < EFFECT_COUNT; i++)
+	{
+		if(spell->GetSpellEffectID(i) == SE_Rune)
+			return CalcSpellValue(spell, i, caster_level);
+	}
+	return 0;
 }
 
 ///////////////////////////////////////////////////

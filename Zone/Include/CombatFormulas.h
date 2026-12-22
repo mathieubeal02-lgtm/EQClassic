@@ -92,6 +92,23 @@ namespace Combat
 	// Mana a fizzle costs: 40% of the spell's, at most an eighth of the caster's pool.
 	int FizzleManaCost(int manaCost, int maxMana);
 
+	// ---- spells --------------------------------------------------------------------------------
+	// Both are read from the Trilogy client (eqgame.exe, 0x424591 and 0x42351a): it runs its own buff
+	// timers and stat bonuses, so the server has to come to the same numbers.
+
+	// Ticks a buff lasts: what its duration formula gives at the caster's level, at most the spell's own
+	// duration (0 = no cap). 1: level / 2; 2: level / 2 + 5; 3: level x 30; 4: 50; 5: 2; 6: level / 2 + 2;
+	// 7: level; 8: level + 10; 9: level x 2 + 10; 10: level x 3 + 10; 11: (level + 3) x 30; 12: level / 4.
+	// 0 (not a buff) and unknown formulas give 0; 50 (permanent) gives -1.
+	int SpellBuffTics(int formula, int duration, int casterLevel);
+	// What an effect slot is worth: |base| plus a level bonus, at most |max| (0 = no cap), with the sign of
+	// base. Formulas under 100 add formula x level; 111 to 118 (runes, symbols) grow from a set level on;
+	// 107, 108, 120 and 122 lose 1, 2, 5 and 12 per tick elapsed. slow: an attack speed effect under
+	// 100 (percent), which gets stronger as it goes down.
+	int SpellEffectValue(int formula, int base, int max, int casterLevel, int ticsElapsed, bool slow);
+	// Does SpellEffectValue change from tick to tick with this formula?
+	bool SpellFormulaDecays(int formula);
+
 	// ---- regeneration (per 6 s tick) -----------------------------------------------------------
 	// What the client computes and shows, so its bars do not jump back at each server update (TAKP's
 	// reading of the client: LevelRegen, CalcManaRegen). Spell and item regen are added on top.

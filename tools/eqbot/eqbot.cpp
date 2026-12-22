@@ -1369,6 +1369,25 @@ namespace
 			}
 		}
 
+		// A buff lasts what its formula gives at the caster's level (30 ticks a level for Rune I, 360 at
+		// most) and its rune absorbs 27 points, 6 more per level above 16, 55 at most.
+		{
+			int level = at != std::string::npos && at + 56 < pp.size() ? pp[at + 56] : 0;	// level at 60, name at 4
+			Say(z, charname, "#castspell 481");
+			got = z.Poll(1500);
+			DeleteAll(got);
+			Say(z, charname, "#showbuffs");
+			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Rune I:"); });
+			std::string line = LastTexts(got);
+			int tics = 0, absorbs = 0;
+			if (HasText(got, "Rune I:", &line))
+				sscanf(line.c_str() + line.find("Rune I:"), "Rune I: %d tics left, formula: %*d, absorbs: %d", &tics, &absorbs);
+			DeleteAll(got);
+			int wantTics = std::min(360, level * 30), wantRune = std::min(55, 27 + 6 * std::max(0, level - 16));
+			snprintf(b, sizeof(b), "level %d: %d ticks (want %d), absorbs %d (want %d)", level, tics, wantTics, absorbs, wantRune);
+			Step(level > 0 && (tics == wantTics || tics == wantTics - 1) && absorbs == wantRune, "buff duration", tics ? b : line);
+		}
+
 		// A quest NPC answers a hail (the zone's Perl quests work).
 		const char* hailName = getenv("EQBOT_HAIL") ? getenv("EQBOT_HAIL") : "Brohan_Ironforge";
 		if (strcmp(hailName, "-") == 0)

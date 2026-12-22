@@ -1,5 +1,6 @@
 // Written by Cofruben.
 #include "Spell.hpp"
+#include "CombatFormulas.h"
 #include "classes.h"
 
 
@@ -127,16 +128,13 @@ int16 Spell::GetPoisonCounters()
 
 ///////////////////////////////////////////////////
 
-//Yeahlight: Returns the amount of rune absorbtion on the spell
-int16 Spell::GetRuneAmount()
-{
+bool Spell::HasDecayingEffect() {
 	for(int i = 0; i < EFFECT_COUNT; i++)
 	{
-		TSpellEffect tid = this->GetSpellEffectID(i);
-		if(tid == SE_Rune)
-			return this->Get().base[i];
+		if(!IsBlankSpellEffect(i) && Combat::SpellFormulaDecays(GetSpellFormula(i)))
+			return true;
 	}
-	return 0;
+	return false;
 }
 
 ///////////////////////////////////////////////////

@@ -145,6 +145,54 @@ int main()
 	EXPECT_EQ(ClientManaRegen(true, false, false, 235), 19);	// 4 + 235 / 15
 	EXPECT_EQ(ClientManaRegen(true, true, false, 235), 0);
 
+	// buff durations, from the client's formulas: the spell's own duration is only a cap
+	EXPECT_EQ(SpellBuffTics(3, 360, 9), 270);	// Spirit of Wolf when a druid or shaman gets it: 27 min
+	EXPECT_EQ(SpellBuffTics(3, 360, 12), 360);
+	EXPECT_EQ(SpellBuffTics(9, 110, 16), 42);	// Quickness
+	EXPECT_EQ(SpellBuffTics(9, 110, 60), 110);
+	EXPECT_EQ(SpellBuffTics(10, 0, 12), 46);	// Charm: no cap
+	EXPECT_EQ(SpellBuffTics(1, 9, 14), 7);		// Stinging Swarm
+	EXPECT_EQ(SpellBuffTics(1, 0, 1), 1);
+	EXPECT_EQ(SpellBuffTics(2, 8, 4), 7);		// Root
+	EXPECT_EQ(SpellBuffTics(2, 0, 1), 6);
+	EXPECT_EQ(SpellBuffTics(4, 4, 60), 4);
+	EXPECT_EQ(SpellBuffTics(5, 0, 60), 2);
+	EXPECT_EQ(SpellBuffTics(6, 0, 14), 9);		// Walking Sleep
+	EXPECT_EQ(SpellBuffTics(7, 4, 4), 4);		// Mesmerize
+	EXPECT_EQ(SpellBuffTics(8, 3, 1), 3);		// Yaulp
+	EXPECT_EQ(SpellBuffTics(11, 0, 1), 120);
+	EXPECT_EQ(SpellBuffTics(12, 0, 3), 1);
+	EXPECT_EQ(SpellBuffTics(50, 0, 60), -1);
+	EXPECT_EQ(SpellBuffTics(0, 0, 60), 0);
+
+	// spell effects: |base| + level bonus, capped by |max|, sign of base
+	EXPECT_EQ(SpellEffectValue(100, -170, 220, 39, 0, false), -170);
+	EXPECT_EQ(SpellEffectValue(102, -170, 220, 39, 0, false), -209);	// Gravity Flux
+	EXPECT_EQ(SpellEffectValue(102, -170, 220, 60, 0, false), -220);
+	EXPECT_EQ(SpellEffectValue(3, 10, 0, 20, 0, false), 70);
+	EXPECT_EQ(SpellEffectValue(101, -1, -15, 20, 0, false), -11);		// Berserker Strength's agility loss
+	EXPECT_EQ(SpellEffectValue(101, -1, -15, 60, 0, false), -15);
+	EXPECT_EQ(SpellEffectValue(110, 16, 0, 24, 0, false), 20);		// Cannibalize
+	EXPECT_EQ(SpellEffectValue(119, 1, 7, 29, 0, false), 4);			// Clarity
+	EXPECT_EQ(SpellEffectValue(121, 109, 115, 12, 0, false), 113);		// Burnout
+	EXPECT_EQ(SpellEffectValue(111, 27, 55, 16, 0, false), 27);		// Rune I
+	EXPECT_EQ(SpellEffectValue(111, 27, 55, 20, 0, false), 51);
+	EXPECT_EQ(SpellEffectValue(112, 71, 118, 29, 0, false), 111);
+	EXPECT_EQ(SpellEffectValue(113, 168, 230, 39, 0, false), 218);
+	EXPECT_EQ(SpellEffectValue(114, 305, 394, 49, 0, false), 380);
+	EXPECT_EQ(SpellEffectValue(115, 34, 73, 14, 0, false), 34);		// Symbol of Transal
+	EXPECT_EQ(SpellEffectValue(115, 34, 73, 20, 0, false), 69);
+	EXPECT_EQ(SpellEffectValue(116, 94, 158, 29, 0, false), 144);		// Ryltan
+	EXPECT_EQ(SpellEffectValue(117, 224, 307, 39, 0, false), 289);		// Pinzarn
+	EXPECT_EQ(SpellEffectValue(118, 406, 525, 49, 0, false), 506);		// Naltron
+	EXPECT_EQ(SpellEffectValue(118, 406, 525, 60, 0, false), 525);
+	EXPECT_EQ(SpellEffectValue(107, 20, 0, 60, 0, false), 20);		// Reckless Strength: 1 less per tick
+	EXPECT_EQ(SpellEffectValue(107, 20, 0, 60, 30, false), -10);
+	EXPECT_EQ(SpellEffectValue(122, 1, 0, 51, 3, false), -35);		// Splurt: 12 more damage per tick
+	EXPECT_EQ(SpellEffectValue(109, 90, 0, 20, 0, true), 85);		// Drowsy: a 15% slow at 20
+	EXPECT_EQ(SpellFormulaDecays(122), true);
+	EXPECT_EQ(SpellFormulaDecays(121), false);
+
 	// merchant prices
 	EXPECT_NEAR(MerchantPriceMultiplier(115, false, false), 1.05);	// the floor
 	EXPECT_NEAR(MerchantPriceMultiplier(200, false, false), 1.05);

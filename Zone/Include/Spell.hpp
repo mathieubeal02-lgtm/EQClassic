@@ -49,6 +49,7 @@ public:
 	bool IsTGBCompatibleSpell();
 	bool IsBardSong();
 	bool IsEffectInSpell(TSpellEffect effect);
+	bool HasDecayingEffect();	// an effect whose value changes on every tick
 	bool IsBlankSpellEffect(int effect_index);
 	bool IsValidSpell();
 	bool IsSummonSpell();
@@ -96,7 +97,6 @@ public:
 	const char*		GetSpellTeleportZone()			{ return this->pSpell.teleport_zone; }
 	float			GetSpellRange()					{ return this->pSpell.spell_range; }
 	int8			GetSpellResistType()			{ return this->pSpell.resist_type; }
-	int16			GetRuneAmount();
 	int16			GetDiseaseCounters();
 	int16			GetPoisonCounters();
 	int32			GetSpellRecoveryTime()			{ return this->pSpell.recovery_time; }

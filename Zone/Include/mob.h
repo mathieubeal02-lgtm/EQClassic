@@ -365,7 +365,7 @@ public:
 	void			EnableSpellBar(int16 spell_id = 0); // Pinedepain // Send a packet to this mod to enable his spell bar.
 	void			EnableSpellBarWithManaConsumption(Spell* spell);
 	void			Mesmerize(void); // Pinedepain // Mesmerize this mob
-	void			ApplySpellsBonuses(Spell* spell, int8 casterlevel, StatsStruct* newbon, int8 bardMod = 0, int16 caster_id = 0, bool isOnItem = false);
+	void			ApplySpellsBonuses(Spell* spell, int8 casterlevel, StatsStruct* newbon, int8 bardMod = 0, int16 caster_id = 0, bool isOnItem = false, int32 ticsElapsed = 0);
 	void			CalcBonuses(bool refresHaste = false, bool refreshItemBonuses = false);
 	void			DoHPRegen(int32 expected_new_hp = 0);
 	void			SendHPUpdate();

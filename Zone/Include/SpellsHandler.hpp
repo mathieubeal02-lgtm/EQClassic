@@ -41,12 +41,14 @@ public:
 	Spell*			GetSpellByName(const char* spell_name);
 	//////////////////////////////
 	bool			WillSpellLand(Mob* caster, Mob* target, Spell* spell);
-	sint32			CalcSpellValue(Spell* spell, int8 effect_number, int8 caster_level, int8 bardMod = 0);
+	sint32			CalcSpellValue(Spell* spell, int8 effect_number, int8 caster_level, int8 bardMod = 0, int32 ticsElapsed = 0);
 	bool			HandleBuffSpellEffects(Mob* caster, Mob* target, Spell* spell);
 	static sint32	AproximateSpellAC(float server_ac);
 	int16			CalcResistValue(Spell* spell, Mob* victim, Mob* caster, bool tickSave = false);
 	sint16			GetSpellResistMod(Spell* spell) { return spell && spell->GetSpellID() < SPDAT_RECORDS ? spellResistModArray[spell->GetSpellID()] : 0; }
 	sint32			CalcSpellBuffTics(Mob* caster, Mob* target, Spell* spell);
+	sint32			CalcSpellBuffTics(int8 caster_level, Spell* spell);
+	sint16			CalcRuneAmount(Spell* spell, int8 caster_level);
 
 private:
 	void	SetSpellsLoaded(bool l) { this->pSpellsLoaded = l; }
