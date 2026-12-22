@@ -328,8 +328,7 @@ void Mob::SpellEffect(Mob* caster, Spell* spell, int8 caster_level, bool partial
 			}
 			case SE_Rune:
 			{
-				//Yeahlight: Flag entity with rune for damage calculations
-				hasRuneOn = true;
+				//The amount is on the buff (HandleBuffSpellEffects), taken off by AbsorbWithRunes
 				CAST_CLIENT_DEBUG_PTR(caster)->Log(CP_SPELL, "Mob::SpellEffect(spell_name = %s): You casted a Rune spell, amount: %i.", spell->GetSpellName(), amount);
 				break;
 			}
@@ -597,7 +596,9 @@ void Mob::SpellEffect(Mob* caster, Spell* spell, int8 caster_level, bool partial
 				CAST_CLIENT_DEBUG_PTR(caster)->Log(CP_SPELL, "Mob::SpellEffect(spell_name = %s): You casted a root spell, amount: %i.", spell->GetSpellName(), amount);
 				break;
 			case SE_Blind:
-				//Yeahlight: Handled client side
+				//Cure Blindness; Yeahlight: the blindness itself is handled client side
+				if(spell->IsBeneficialSpell() && !spell->IsBuffSpell())
+					BuffFadeByEffect(SE_Blind);
 				CAST_CLIENT_DEBUG_PTR(caster)->Log(CP_SPELL, "Mob::SpellEffect(spell_name = %s): You casted a blind spell, amount: %i.", spell->GetSpellName(), amount);
 				break;
 			case SE_DiseaseCounter:
@@ -725,6 +726,26 @@ void Mob::SpellEffect(Mob* caster, Spell* spell, int8 caster_level, bool partial
 				CAST_CLIENT_DEBUG_PTR(caster)->Log(CP_SPELL, "Mob::ApplySpellsBonuses(spell name = %s): You casted a death save spell, amount: %i.", spell->GetSpellName(), base);
 				break;
 			}
+			case SE_CompleteHeal:
+			{
+				//The buff it leaves only keeps another one from landing
+				this->ChangeHP(caster, 7500 * base, spell_id);
+				CAST_CLIENT_DEBUG_PTR(caster)->Log(CP_SPELL, "Mob::SpellEffect(spell_name = %s): You casted a complete heal spell, amount: %i.", spell->GetSpellName(), base);
+				break;
+			}
+			case SE_Destroy:
+			{
+				//Banishment, Banishment of Shadows and Disintegrate: gone without a corpse, up to level 52
+				if(this->IsNPC())
+				{
+					if(GetLevel() <= 52)
+						this->Depop();
+					else
+						caster->Message(RED, "Your target is too high level to be affected by this spell.");
+				}
+				CAST_CLIENT_DEBUG_PTR(caster)->Log(CP_SPELL, "Mob::SpellEffect(spell_name = %s): You casted a destroy spell on %s.", spell->GetSpellName(), this->GetName());
+				break;
+			}
 			case SE_Succor:
 			{
 				//Yeahlight: There should be nothing to do here
@@ -736,6 +757,9 @@ void Mob::SpellEffect(Mob* caster, Spell* spell, int8 caster_level, bool partial
 			case SE_Harmony:
 			case SE_ChangeFrenzyRad:
 			case SE_Lull:
+			case SE_NegateIfCombat:
+			case SE_AbsorbMagicAtt:
+			case SE_ManaPool:
 			case SE_TotalHP:
 			case SE_ArmorClass:
 			case SE_MagnifyVision:
@@ -791,7 +815,7 @@ void Mob::BuffFadeByEffect(TSpellEffect effect)
 //| Adapted from EQEMU 7.0: Removes the buff in the supplied
 //| buff slot 'slot'
 //o--------------------------------------------------------------
-void Mob::BuffFadeBySlot(int slot, bool iRecalcBonuses)
+void Mob::BuffFadeBySlot(int slot, bool iRecalcBonuses, bool wornOffMessage)
 {
 	bool debugFlag = true;
 
@@ -973,6 +997,21 @@ void Mob::BuffFadeBySlot(int slot, bool iRecalcBonuses)
 				SetCanSeeThroughInvis(false);
 				break;
 			}
+		}
+	}
+
+	//The caster of a detrimental spell is told when it ends on its target
+	if(wornOffMessage && buffs[slot].spell->IsDetrimentalSpell())
+	{
+		Mob* buffCaster = entity_list.GetMob(buffs[slot].casterid);
+		if(buffCaster && buffCaster != this && buffCaster->IsClient())
+		{
+			const char* name = buffs[slot].spell->GetSpellName();
+			if(buffs[slot].spell->IsCharmSpell())
+				name = "charm";
+			else if(buffs[slot].spell->IsFearSpell())
+				name = "fear";
+			buffCaster->Message(SPELL_WORN_OFF, "Your %s spell has worn off.", name);
 		}
 	}
 

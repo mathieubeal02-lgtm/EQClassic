@@ -51,6 +51,7 @@ void Client::Attack(Mob* other, int hand, bool procEligible, bool riposte)
 		BuffFadeByEffect(SE_InvisVsUndead);
 	if(GetInvisibleAnimal())
 		BuffFadeByEffect(SE_InvisVsAnimals);
+	BuffFadeByEffect(SE_NegateIfCombat);
 
 	// Some useful variables.
 	Item_Struct*	attacking_weapon	= NULL;
@@ -245,33 +246,7 @@ void Client::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_sk
 	//           Note: The non-melee messages are kept above on purpose. We do not want to
 	//                 broadcast messages such as "soandso hit soandso for 0 points of non-
 	//                 melee damage."
-	if(hasRuneOn)
-	{
-		sint16 actualDamage = damage;
-		//Yeahlight: Iterate through all the buffs on the client
-		for(int i = 0; i < 15; i++)
-		{
-			//Yeahlight: Buff exists and has an amount of rune on the spell
-			if(buffs[i].spell && buffs[i].damageRune)
-			{
-				//Yeahlight: Damage exceeds the amount of rune on the spell
-				if(actualDamage > buffs[i].damageRune)
-				{
-					actualDamage -= buffs[i].damageRune;
-					BuffFadeBySlot(i, true);
-				}
-				//Yeahlight: Damage does not exceed the amount of rune on the spell
-				else
-				{
-					buffs[i].damageRune -= actualDamage;
-					actualDamage = -6;
-				}
-			}
-		}
-		if(actualDamage > 0)
-			hasRuneOn = false;
-		damage = actualDamage;
-	}
+	damage = AbsorbWithRunes(damage, spell_id);
 
 	//Yeahlight: PC took damage
 	if(damage > 0)
@@ -1072,33 +1047,7 @@ void NPC::Damage(Mob* attacker, sint32 damage, int16 spell_id, int8 attack_skill
 	//           Note: The non-melee messages are kept above on purpose. We do not want to
 	//                 broadcast messages such as "soandso hit soandso for 0 points of non-
 	//                 melee damage."
-	if(hasRuneOn)
-	{
-		sint16 actualDamage = damage;
-		//Yeahlight: Iterate through all the buffs on the NPC
-		for(int i = 0; i < 15; i++)
-		{
-			//Yeahlight: Buff exists and has an amount of rune on the spell
-			if(buffs[i].spell && buffs[i].damageRune)
-			{
-				//Yeahlight: Damage exceeds the amount of rune on the spell
-				if(actualDamage > buffs[i].damageRune)
-				{
-					actualDamage -= buffs[i].damageRune;
-					BuffFadeBySlot(i, true);
-				}
-				//Yeahlight: Damage does not exceed the amount of rune on the spell
-				else
-				{
-					buffs[i].damageRune -= actualDamage;
-					actualDamage = -6;
-				}
-			}
-		}
-		if(actualDamage > 0)
-			hasRuneOn = false;
-		damage = actualDamage;
-	}
+	damage = AbsorbWithRunes(damage, spell_id);
 
 	APPLAYER app = APPLAYER(OP_Action, sizeof(Action_Struct));
 	memset(app.pBuffer, 0, app.size);
@@ -1499,6 +1448,39 @@ void NPC::Death(Mob* attacker, sint32 damage, int16 spell, int8 attack_skill)
 	}
 	#endif
 	p_depop = true;
+}
+
+///////////////////////////////////////////////////
+
+// What gets through this mob's runes: melee runes (SE_Rune) take any damage, spell runes
+// (SE_AbsorbMagicAtt) only that of spells. -6 ("magical skin absorbs the blow") when nothing does.
+// Damage of 0 and below is a miss, a parry...: there is nothing to absorb.
+sint32 Mob::AbsorbWithRunes(sint32 damage, int16 spell_id)
+{
+	if(damage <= 0)
+		return damage;
+
+	bool isSpell = spell_id != 0 && spell_id != 0xFFFF;
+	for(int pass = 0; pass < (isSpell ? 2 : 1); pass++)
+	{
+		for(int i = 0; i < BUFF_COUNT; i++)
+		{
+			sint16& rune = pass == 0 ? buffs[i].damageRune : buffs[i].magicRune;
+			if(!buffs[i].spell || rune <= 0)
+				continue;
+			if(damage < rune)
+			{
+				rune -= damage;
+				return -6;
+			}
+			damage -= rune;
+			rune = 0;
+			BuffFadeBySlot(i, true);
+			if(damage == 0)
+				return -6;
+		}
+	}
+	return damage;
 }
 
 ///////////////////////////////////////////////////

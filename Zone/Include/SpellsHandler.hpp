@@ -48,7 +48,7 @@ public:
 	sint16			GetSpellResistMod(Spell* spell) { return spell && spell->GetSpellID() < SPDAT_RECORDS ? spellResistModArray[spell->GetSpellID()] : 0; }
 	sint32			CalcSpellBuffTics(Mob* caster, Mob* target, Spell* spell);
 	sint32			CalcSpellBuffTics(int8 caster_level, Spell* spell);
-	sint16			CalcRuneAmount(Spell* spell, int8 caster_level);
+	sint16			CalcRuneAmount(Spell* spell, int8 caster_level, TSpellEffect rune = SE_Rune);
 
 private:
 	void	SetSpellsLoaded(bool l) { this->pSpellsLoaded = l; }

@@ -71,7 +71,8 @@ struct Buffs_Struct {
 	int32	ticsremaining;
 	sint16	diseasecounters;
 	sint16	poisoncounters;
-	sint16	damageRune;
+	sint16	damageRune;	// damage this buff still absorbs (SE_Rune)
+	sint16	magicRune;	// same, spells only (SE_AbsorbMagicAtt)
 	bool	ticked;		// a tick has gone by since it landed (TicProcess: no fear break check before)
 };
 
@@ -349,7 +350,8 @@ public:
 	void			SpellEffect(Mob* caster, Spell* spell, int8 caster_level, bool partialResist = false);
 	void			DoBuffTic(Spell* spell, int32 ticsremaining, int8 caster_level, Mob* caster = 0);
 	void			BuffFade(Spell* spell = NULL); // NULL will nuke all buffs
-	void			BuffFadeBySlot(int slot, bool iRecalcBonuses);
+	void			BuffFadeBySlot(int slot, bool iRecalcBonuses, bool wornOffMessage = true);
+	sint32			AbsorbWithRunes(sint32 damage, int16 spell_id);
 	void			BuffFadeByEffect(TSpellEffect effect);
 	void			BuffFadeAll()					{ this->BuffFade(NULL); }
 	int				AddBuff(Mob *caster, Spell* spell, int duration = 0);
@@ -635,7 +637,6 @@ protected:
 	Item_Struct* myMainHandWeapon;
 	Item_Struct* myOffHandWeapon;
 
-	bool	hasRuneOn;
 
 	Spell*	bonusProcSpell;
 
