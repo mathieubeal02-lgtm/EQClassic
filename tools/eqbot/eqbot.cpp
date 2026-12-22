@@ -1312,6 +1312,10 @@ namespace
 		// 360 at most) and its rune absorbs 200 points, 6 more per level above 16.
 		{
 			int level = at != std::string::npos && at + 56 < pp.size() ? pp[at + 56] : 0;	// level at 60, name at 4
+			uint16_t aim[2] = { (uint16_t)(st.myId ? st.myId : meId), 0 };	// ourselves, not the merchant above
+			z.Send(kClientTarget, aim, sizeof(aim));
+			got = z.Poll(500);
+			DeleteAll(got);
 			Say(z, charname, "#castspell 941");
 			got = z.Poll(1500);
 			DeleteAll(got);
