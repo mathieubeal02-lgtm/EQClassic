@@ -1301,7 +1301,8 @@ namespace
 			}
 		}
 
-		// A fear on ourselves (GM #castspell 229, "Fear"): the zone takes control (appearance 14, 102 =
+		// A fear on ourselves (GM #castspell 304, "Chase the Moon", 6 ticks
+		// at level 1 already): the zone takes control (appearance 14, 102 =
 		// lose control) and gives it back (100) when the fear ends: 4 ticks at most for a player (sooner when
 		// a tick's resist check breaks it), and not at once when no fear point is found (the CI zone has
 		// no map). Meanwhile the zone runs us: our position updates (MobUpdate for our id) move once a
@@ -1326,14 +1327,14 @@ namespace
 			std::string said;
 			for (int tries = 0; tries < 3 && !feared; tries++)
 			{
-				Say(z, charname, "#castspell 229");
+				Say(z, charname, "#castspell 304");
 				got = Collect(z, 10000, [&](const std::vector<Packet*>& g) { return control(g, 102); });
 				feared = control(got, 102);
 				said = LastTexts(got);
 				DeleteAll(got);
 			}
 			if (!feared)
-				Step(false, "fear on a player", "no loss of control after #castspell 229: " + said);
+				Step(false, "fear on a player", "no loss of control after #castspell 304: " + said);
 			else
 			{
 				long start = NowMs();
@@ -1369,34 +1370,40 @@ namespace
 			}
 		}
 
-		// A buff lasts what its formula gives at the caster's level (30 ticks a level for Rune I, 360 at
-		// most) and its rune absorbs 27 points, 6 more per level above 16, 55 at most.
+		// A buff lasts what its formula gives at the caster's level (30 ticks a level for Desperate Hope,
+		// 360 at most) and its rune absorbs 200 points, 6 more per level above 16.
 		{
 			int level = at != std::string::npos && at + 56 < pp.size() ? pp[at + 56] : 0;	// level at 60, name at 4
-			Say(z, charname, "#castspell 481");
+			Say(z, charname, "#castspell 941");
 			got = z.Poll(1500);
 			DeleteAll(got);
 			Say(z, charname, "#showbuffs");
-			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Rune I:"); });
+			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Desperate Hope:"); });
 			std::string line = LastTexts(got);
 			int tics = 0, absorbs = 0;
-			if (HasText(got, "Rune I:", &line))
-				sscanf(line.c_str() + line.find("Rune I:"), "Rune I: %d tics left, formula: %*d, absorbs: %d", &tics, &absorbs);
+			if (HasText(got, "Desperate Hope:", &line))
+				sscanf(line.c_str() + line.find("Desperate Hope:"), "Desperate Hope: %d tics left, formula: %*d, absorbs: %d", &tics, &absorbs);
 			DeleteAll(got);
-			int wantTics = std::min(360, level * 30), wantRune = std::min(55, 27 + 6 * std::max(0, level - 16));
+			int wantTics = std::min(360, level * 30), wantRune = 200 + 6 * std::max(0, level - 16);
 			snprintf(b, sizeof(b), "level %d: %d ticks (want %d), absorbs %d (want %d)", level, tics, wantTics, absorbs, wantRune);
 			Step(level > 0 && (tics == wantTics || tics == wantTics - 1) && absorbs == wantRune, "buff duration", tics ? b : line);
 
-			// Manasink: 250 points of spell damage, no melee.
-			Say(z, charname, "#castspell 1728");
-			got = z.Poll(1500);
-			DeleteAll(got);
-			Say(z, charname, "#showbuffs");
-			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Manasink:"); });
-			line = LastTexts(got);
-			HasText(got, "Manasink:", &line);
-			DeleteAll(got);
-			Step(line.find("absorbs: 0, spells: 250") != std::string::npos, "spell rune", line);
+			// The rune takes the damage of a spell (Burst of Flame on ourselves; it can be resisted).
+			int left = absorbs;
+			for (int tries = 0; tries < 5 && left == absorbs; tries++)
+			{
+				Say(z, charname, "#castspell 93");
+				got = z.Poll(1500);
+				DeleteAll(got);
+				Say(z, charname, "#showbuffs");
+				got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Desperate Hope:"); });
+				line = LastTexts(got);
+				if (HasText(got, "Desperate Hope:", &line))
+					sscanf(line.c_str() + line.find("Desperate Hope:"), "Desperate Hope: %*d tics left, formula: %*d, absorbs: %d", &left);
+				DeleteAll(got);
+			}
+			snprintf(b, sizeof(b), "absorbs %d after a nuke, %d before", left, absorbs);
+			Step(left > 0 && left < absorbs, "rune absorbs", b);
 		}
 
 		// A quest NPC answers a hail (the zone's Perl quests work).
