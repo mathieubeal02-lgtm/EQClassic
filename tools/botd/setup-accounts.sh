@@ -40,9 +40,10 @@ for i in $(seq "$FIRST" $((FIRST + COUNT - 1))); do
   DEITY="CAST(CONV(HEX(REVERSE(SUBSTRING(profile, 4157, 2))), 16, 10) AS UNSIGNED)"
   $DB -e "UPDATE character_ SET profile = INSERT(profile, 4157, 2, UNHEX('CB00')) WHERE name = '$name' AND ORD(SUBSTRING(profile, 57, 1)) = 9 AND NOT ($DEITY BETWEEN 201 AND 216 OR $DEITY = 396)"
   # The starting spell in the spell book (int16[256] at 1878) and in gem 1 (int16[8] at 2390), as a
-  # player would scribe and memorize the starting scroll: Minor Healing (200) or Frost Bolt (54)
+  # player would scribe and memorize the starting scroll: Minor Healing (200; the troll shamans' too) or
+  # Frost Bolt (54)
   case "${EQBOT_CLASS:-}" in
-    cleric) SPELL=C800 ;;
+    cleric|'') SPELL=C800 ;;
     wizard) SPELL=3600 ;;
     *) SPELL= ;;
   esac

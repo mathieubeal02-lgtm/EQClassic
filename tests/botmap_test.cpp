@@ -26,6 +26,19 @@ static void Wall(float x1, float y1, float x2, float y2)
 	Tri(x1, y1, 0, x2, y2, 50, x1, y1, 50);
 }
 
+// The faces so far, as a zone's .map file
+static bool WriteMap(const char* file)
+{
+	FILE* f = fopen(file, "wb");
+	if (!f)
+		return false;
+	unsigned char head[14] = { 0, 0, 0, 1 };	// version 0x01000000, then the face count; no quadtree
+	uint32_t n = (uint32_t)(faces.size() / 13);
+	memcpy(head + 4, &n, 4);
+	bool ok = fwrite(head, sizeof(head), 1, f) == 1 && fwrite(&faces[0], sizeof(float), faces.size(), f) == faces.size();
+	return fclose(f) == 0 && ok;
+}
+
 int main()
 {
 	Tri(-200, -200, 0, 200, -200, 0, 200, 200, 0);
@@ -34,13 +47,7 @@ int main()
 	Wall(-80, 40, -20, 40);
 	Wall(-80, -40, -20, -40);
 	const char* file = "botmap_test.map";
-	FILE* f = fopen(file, "wb");
-	unsigned char head[14] = { 0, 0, 0, 1 };	// version 0x01000000, then the face count; no quadtree
-	uint32_t n = (uint32_t)(faces.size() / 13);
-	memcpy(head + 4, &n, 4);
-	fwrite(head, sizeof(head), 1, f);
-	fwrite(&faces[0], sizeof(float), faces.size(), f);
-	fclose(f);
+	EXPECT(WriteMap(file));
 
 	BotMap map;
 	EXPECT(map.Load(file));
@@ -55,7 +62,7 @@ int main()
 	EXPECT(map.Walkable(-30, 0, 0, -60, 0, 8, 4, z) && z == 0);
 
 	// a path out of the pocket and round it, every leg walkable
-	std::vector<std::pair<float, float> > path = map.Path(-30, 0, 0, 60, 0, 8, 4, 8000);
+	std::vector<std::pair<float, float> > path = map.Path(-30, 0, 0, 60, 0, 0, 8, 4, 8000, BotMap::kGrid);
 	EXPECT(path.size() >= 2);
 	if (!path.empty())
 	{
@@ -70,7 +77,7 @@ int main()
 		EXPECT(length < 260);	// out past the pocket's end (x < -80), round its corner and on: about 230
 	}
 	// a goal off the map: none (the search stops at its budget)
-	EXPECT(map.Path(-30, 0, 0, 500, 0, 8, 4, 2000).empty());
+	EXPECT(map.Path(-30, 0, 0, 500, 0, 0, 8, 4, 2000, BotMap::kGrid).empty());
 
 	// the walker gets there without going through
 	BotWalker walker;
@@ -81,6 +88,59 @@ int main()
 	EXPECT(BotMap::Dist(x, y, 60, 0) <= 1);
 	EXPECT(through == 0);
 	EXPECT(feet == 0);
+
+	// a covered place: a floor under a roof, cut by a wall whose only door is 6 wide, off the coarse grid
+	faces.clear();
+	Tri(-200, -200, 0, 200, -200, 0, 200, 200, 0);
+	Tri(-200, -200, 0, 200, 200, 0, -200, 200, 0);
+	Tri(-200, -200, 20, 200, 200, 20, 200, -200, 20);	// the ceiling: it faces down
+	Tri(-200, -200, 20, -200, 200, 20, 200, 200, 20);
+	Tri(-200, -200, 30, 200, -200, 30, 200, 200, 30);
+	Tri(-200, -200, 30, 200, 200, 30, -200, 200, 30);
+	Tri(-200, -200, 60, 200, -200, 60, 200, 200, 60);
+	Tri(-200, -200, 60, 200, 200, 60, -200, 200, 60);
+	Wall(0, -200, 0, 9);
+	Wall(0, 15, 0, 200);
+	BotMap dungeon;
+	EXPECT(WriteMap(file) && dungeon.Load(file));
+	remove(file);
+	EXPECT(dungeon.Covered());
+	EXPECT(!map.Covered());
+	EXPECT(dungeon.Ground(-50, 0, 10) == 0);
+	EXPECT(dungeon.Ground(-50, 0, 25) == 0);	// not the ceiling's top
+	EXPECT(dungeon.Ground(-50, 0, 35) == 30);
+	// found from wherever we stand: the grid is laid on the zone, not on us
+	for (int i = 0; i < 8; i++)
+	{
+		path = dungeon.Path(-50.0f - i, -3.0f + i, 0, 50, 0, 0, 8, 4, 30000, BotMap::kFineGrid);
+		EXPECT(!path.empty());
+		float px = -50.0f - i, py = -3.0f + i, h = 0;
+		for (size_t k = 0; k < path.size(); k++)
+		{
+			EXPECT(dungeon.Walkable(px, py, h, path[k].first, path[k].second, 8, 4, h));
+			px = path[k].first; py = path[k].second;
+		}
+	}
+	// the same place one floor up is another place, and there is no stair
+	EXPECT(dungeon.Path(-50, 0, 0, 50, 0, 30, 8, 4, 30000, BotMap::kFineGrid).empty());
+	// a solid walker stays before a goal it cannot reach, and says so
+	BotWalker solid;
+	solid.solid = true;
+	x = -50; y = 0; feet = 0;
+	bool stuck = false;
+	through = 0;
+	for (steps = 0; steps < 60 && !stuck; steps++)
+	{
+		BotWalker::Step r = solid.Walk(dungeon, x, y, feet, 50, 100, 7.5f, steps * 250L, 30);
+		stuck = r.stuck;
+		through += r.through;
+	}
+	EXPECT(stuck && through == 0 && x < 0);
+	// and goes through the door to one it can
+	solid.Reset();
+	for (steps = 60; steps < 200 && BotMap::Dist(x, y, 50, 0) > 1; steps++)
+		through += solid.Walk(dungeon, x, y, feet, 50, 0, 7.5f, steps * 250L, 0).through;
+	EXPECT(BotMap::Dist(x, y, 50, 0) <= 1 && through == 0);
 
 	if (failures)
 		printf("%d failure(s)\n", failures);
