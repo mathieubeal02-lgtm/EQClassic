@@ -1510,14 +1510,24 @@ namespace
 			if (!getenv("EQBOT_DEATH"))
 				return;
 			int self = st.myId ? st.myId : meId;
+			std::string notKilled = "not killed";
 			if (!died)
 			{
 				uint16_t aim[2] = { (uint16_t)self, 0 };
 				z.Send(kClientTarget, aim, sizeof(aim));
-				Say(z, charname, "#castspell 982");	// Cazic Touch
-				got = Collect(z, 10000, [&](const std::vector<Packet*>& g) { return diedIn(g, self); });
-				died = diedIn(got, self);
-				DeleteAll(got);
+				// Cazic Touch; it can be resisted like any spell: up to five times
+				for (int cast = 0; cast < 5 && !died; cast++)
+				{
+					Say(z, charname, "#castspell 982");
+					got = Collect(z, 5000, [&](const std::vector<Packet*>& g) { return diedIn(g, self); });
+					died = diedIn(got, self);
+					if (!died)
+					{
+						notKilled = "not killed by #castspell 982: " + LastTexts(got);
+						printf("[ -- ] %-22s %s\n", "heal on a dead player", notKilled.c_str());
+					}
+					DeleteAll(got);
+				}
 			}
 			Say(z, charname, "#castspell 941");
 			got = Collect(z, 14000, [](const std::vector<Packet*>&) { return false; });	// two ticks
@@ -1527,7 +1537,7 @@ namespace
 			got = Collect(z, 10000, [](const std::vector<Packet*>& g) { return HasText(g, "Current Location"); });
 			bool alive = HasText(got, "Current Location");
 			DeleteAll(got);
-			Step(died && !again && alive, "heal on a dead player", !died ? "not killed by #castspell 982"
+			Step(died && !again && alive, "heal on a dead player", !died ? notKilled.c_str()
 				: again ? "died twice" : alive ? "one death, the zone still answers" : "the zone no longer answers");
 		};
 
