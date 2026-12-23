@@ -33,6 +33,9 @@ namespace EqBot
 		// Pump the network for up to `ms` milliseconds; returns every application packet received
 		// (the caller owns them). Returns early as soon as at least one packet arrived.
 		std::vector<Packet*> Poll(int ms);
+		// Everything that comes in `ms`, all of that time spent (Poll returns at the first packet): for a loop
+		// that sends something each pass
+		std::vector<Packet*> PollFor(int ms);
 		// Wait up to `ms` for a packet with this opcode. Other packets are appended to `others`
 		// (or deleted when others is null). Returns 0 on timeout.
 		Packet* WaitFor(int16 opcode, int ms, std::vector<Packet*>* others = 0);

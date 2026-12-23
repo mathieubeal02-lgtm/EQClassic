@@ -143,6 +143,18 @@ namespace EqBot
 		}
 	}
 
+	std::vector<Packet*> EqSession::PollFor(int ms)
+	{
+		std::vector<Packet*> all;
+		long deadline = NowMs() + ms;
+		do
+		{
+			std::vector<Packet*> got = Poll((int)(deadline - NowMs()));
+			all.insert(all.end(), got.begin(), got.end());
+		} while (NowMs() < deadline);
+		return all;
+	}
+
 	Packet* EqSession::WaitFor(int16 opcode, int ms, std::vector<Packet*>* others)
 	{
 		long deadline = NowMs() + ms;

@@ -139,6 +139,7 @@ namespace
 	int Login(const std::string& host, int port, const std::string& user, const std::string& pass,
 	          std::string* outAccount = 0, std::string* outKey = 0, std::string* outWorld = 0)
 	{
+		int before = failures;	// this login's failures only: a bot refused once ("active character") tries again
 		EqSession s;
 		if (!s.Open(host, port))
 		{
@@ -240,7 +241,7 @@ namespace
 			*outKey = key;
 		if (outWorld)
 			*outWorld = ip;
-		return failures ? 1 : 0;
+		return failures > before ? 1 : 0;
 	}
 
 	// World and zone opcodes (Common/Include/eq_opcodes.h)
@@ -1988,6 +1989,7 @@ namespace
 		bool wantTown;	// out of food or drink: go to town (EQBOT_TOWN), sell, buy, come back
 		long lastTown;
 		int townTrips;
+		int caution = 0, easyKills = 0;	// levels below its own a bot looks for its prey: one more after each lost fight, one less after ten won with half its health
 		HuntStats() : kills(0), loots(0), items(0), deaths(0), hitsDealt(0), damageDealt(0), hitsTaken(0), damageTaken(0),
 		              refused(0), recovered(0), equipped(0), assists(0), casts(0), throughWall(0), expGained(0), campSet(false), campX(0), campY(0), campZ(0), sayDeath(false),
 		              wantTown(false), lastTown(0), townTrips(0), helpX(0), helpY(0) {}
@@ -2202,14 +2204,24 @@ namespace
 	// A player's z is above the ground it stands on: 4.5 units for a high elf (seen from a client), taken by size here.
 	float ZAbove(int race) { return race == 9 || race == 10 ? 6.0f : race == 8 || race == 11 || race == 12 ? 3.0f : 4.5f; }
 
-	bool IsPreyName(const std::string& n)
+	// A town's guard or merchant, by its name. Not a guardian: that is a monster (Spore_Guardian, taken for
+	// a guard, killed seven bots in an hour: they never kept away from it).
+	bool IsTownsfolkName(const std::string& n)
 	{
-		if (n.compare(0, 2, "a_") != 0 && n.compare(0, 3, "an_") != 0)
-			return false;
 		std::string l = n;
 		for (size_t i = 0; i < l.size(); i++)
 			l[i] = tolower(l[i]);
-		return l.find("guard") == std::string::npos && l.find("merchant") == std::string::npos;
+		if (l.find("merchant") != std::string::npos)
+			return true;
+		for (size_t at = l.find("guard"); at != std::string::npos; at = l.find("guard", at + 1))
+			if (l.compare(at, 8, "guardian") != 0)
+				return true;
+		return false;
+	}
+
+	bool IsPreyName(const std::string& n)
+	{
+		return (n.compare(0, 2, "a_") == 0 || n.compare(0, 3, "an_") == 0) && !IsTownsfolkName(n);
 	}
 
 	// One life: from zone-in to death or the deadline. Returns false when the login failed.
@@ -2233,6 +2245,8 @@ namespace
 		float roamX = campX, roamY = campY;
 		int myLevel = pp.size() > 60 ? pp[60] : 1;
 		int myHp = 100, myMaxHp = 0;	// percent; unknown until the zone sends our HP
+		bool knockedOut = false;	// at 0 HP or less: unconscious, as the client is (death comes at -10)
+		long downSince = 0;
 		long myExp = -1;
 		// spells in the gems (setup-accounts.sh scribes Minor Healing for clerics, Frost Bolt for wizards)
 		const int kMinorHealing = 200, kMinorHealingMana = 10, kFrostBolt = 54, kFrostBoltMana = 10;
@@ -2367,7 +2381,6 @@ namespace
 			return false;
 		};
 		std::string recovering;	// the corpse we are going back to
-		bool fledThisFight = false;
 		long lastAssistCall = 0, lastMeleeMsg = 0, waitSince = 0;
 		int castRefusals = 0;
 		long expectExpBy = 0, lastPacket = NowMs(), silentSince = 0;	// a kill that should give experience; the zone's last word
@@ -2515,15 +2528,13 @@ namespace
 		// NPCs we keep away from: 3 levels above us or more, neither a guard nor known to like us
 		auto isDanger = [&](int id) {
 			const Mobile& m = mobs[id];
-			if (!m.alive || m.level < myLevel + 3)
-				return false;
-			std::string l = m.name;
-			for (size_t i = 0; i < l.size(); i++)
-				l[i] = tolower(l[i]);
-			if (l.find("guard") != std::string::npos || l.find("merchant") != std::string::npos)
+			if (!m.alive || m.level < myLevel + 3 || IsTownsfolkName(m.name))
 				return false;
 			return !(faction.count(id) && faction[id] > 0);
 		};
+		// what a group has no chance against either: its members keep away too (they walked up to a level
+		// 27 skeleton at level 5, came back from their bind point to the same place, and died again)
+		auto isDeadly = [&](int id) { return mobs[id].level >= myLevel + 6 && isDanger(id); };
 		auto nearDanger = [&](float x, float y) {
 			for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				if (fabsf(it->second.x - x) < 60 && fabsf(it->second.y - y) < 60 && isDanger(it->first))
@@ -2533,20 +2544,48 @@ namespace
 		BotMap map;
 		LoadZoneMap(map, st.zone);
 		const float zAbove = ZAbove(myRace);
+		// a fight lost against something we thought fit to hunt: weaker prey next (a level 6 shaman without
+		// armor beats the swamp's level 5s, and loses to Befallen's)
+		auto lostTo = [&](int id) {
+			if (!mobs.count(id) || isDanger(id) || hs.caution >= 5)
+				return;
+			hs.caution++;
+			hs.easyKills = 0;
+			BotLog(charname, st.zone, "action=Caution levels=%d why=lost_to_%s level=%d", hs.caution, mobs[id].name.c_str(), mobs[id].level);
+		};
 		BotWalker walker;
 		walker.paths = !getenv("EQBOT_NOPATH");
+		walker.solid = map.Covered();	// a dungeon's walls are walls; an open zone's map has holes and odd corners
+		bool noWay = false;	// walkTo's last word: no path leads there
 		long lastThrough = 0;
+		std::set<int> fledFrom;	// the ones too strong for us we ran from already
+		std::set<int> beatenBy;	// the ones we lost to in this life and could not shake off: counted once, and no second flight
 		BotLog(charname, st.zone, "action=Map loaded=%d", map.Loaded() ? 1 : 0);
+		// a bot that touched a zone line and did not follow keeps the other zone's coordinates in its profile:
+		// it came back in the rock, far outside the dungeon
+		if (walker.solid && map.Ground(meX, meY, meZ + 8) == BotMap::kNoGround && map.Ground(campX, campY, campZ + 8) != BotMap::kNoGround)
+		{
+			BotLog(charname, st.zone, "action=BackToCamp from=%.0f,%.0f,%.0f", meX, meY, meZ);
+			meX = campX; meY = campY; meZ = campZ;
+		}
 		auto walkTo = [&](float tx, float ty, float tz, float step, float stop) {
 			float dx = tx - meX, dy = ty - meY, dist = sqrtf(dx * dx + dy * dy);
-			if (dist <= stop + 1) { sendPos(tx, ty, false); walker.Reset(); return true; }
+			noWay = false;
+			if (dist <= stop + 1)
+			{
+				// right above or under it, a floor apart, is not there
+				noWay = walker.solid && fabsf(tz - meZ) > 20;
+				sendPos(tx, ty, false); walker.Reset();
+				return !noWay;
+			}
 			if (NowMs() < castUntil) return false;	// moving breaks a cast
 			float s = std::min(step, dist - stop);
 			if (map.Loaded())
 			{
 				// where we stand: the surface under us (our z may be a target's, or one from before the map)
 				float feet = map.Feet(meX, meY, meZ, zAbove), fromX = meX, fromY = meY, fromZ = meZ;
-				BotWalker::Step r = walker.Walk(map, meX, meY, feet, tx, ty, s, NowMs());
+				BotWalker::Step r = walker.Walk(map, meX, meY, feet, tx, ty, s, NowMs(), walker.solid && tz != meZ ? tz : BotMap::kNoGround);
+				noWay = r.stuck;
 				if (r.newDetour)
 					BotLog(charname, st.zone, "action=Detour turn=%d pos=%.0f,%.0f,%.0f", r.turn, fromX, fromY, fromZ);
 				if (r.search)
@@ -2573,6 +2612,42 @@ namespace
 			sendPos(tx, ty, true);
 			return false;
 		};
+		// someone is on us: fight back, whatever we were doing (but running away)
+		auto attackedBy = [&](int from) {
+			// (resting, what we ran from is still our target: it caught up)
+			if ((from != target || state == Rest) && state != Fight && state != Flee && state != Dead)
+			{
+				if (attackers.insert(from).second)
+				{
+					BotLog(charname, st.zone, "action=Attacked by=%s(%d) hp=%d%%", mobs[from].name.c_str(), from, myHp);
+					if (member && grouped)
+						gsay("help");
+				}
+				sit(false);
+				target = from;
+				state = Seek;	// so that the change is logged
+				// one flight from each: it runs as fast as we do, and who only ever runs dies without a blow
+				if ((member ? isDeadly(from) : isDanger(from)) && fledFrom.insert(from).second)
+				{
+					// a named far above us: no fight to win, run to the camp (its guards), or
+					// straight away from it when we are already there
+					fleeX = campX; fleeY = campY;
+					if (fabsf(meX - campX) + fabsf(meY - campY) < 40)
+					{
+						float dx = meX - mobs[from].x, dy = meY - mobs[from].y, d = sqrtf(dx * dx + dy * dy) + 0.01f;
+						fleeX = meX + dx / d * 150; fleeY = meY + dy / d * 150;
+					}
+					if (nearZoneLine(fleeX, fleeY)) { fleeX = campX; fleeY = campY; }
+					attack(false);
+					setState(Flee, "attacked by a named");
+				}
+				else
+					setState(Approach, "attacked");
+			}
+		};
+
+		std::map<std::pair<int, int>, int> floodCount;	// (opcode, spawn) -> packets this second
+		long floodSince = NowMs(), lastFlood = 0;
 		while (NowMs() < deadline && state != Dead)
 		{
 			long tickEnd = NowMs() + 250;
@@ -2580,6 +2655,42 @@ namespace
 			{
 				std::vector<Packet*> got = z.Poll((int)(tickEnd - NowMs()));
 				if (!got.empty()) lastPacket = NowMs();
+				// a flood: the zone tells the same thing hundreds of times a second (whom about: the packet's
+				// first spawn id, wherever it is one we know)
+				for (size_t i = 0; i < got.size(); i++)
+				{
+					const unsigned char* b = got[i]->pBuffer;
+					if (got[i]->opcode == kMobUpdate)	// a count, then who moved: 15 bytes each
+					{
+						for (size_t o = 4; o + 15 <= got[i]->size; o += 15)
+							floodCount[std::make_pair((int)got[i]->opcode, b[o] | (b[o + 1] << 8))]++;
+						continue;
+					}
+					int about = 0;
+					for (size_t o = 0; o + 2 <= got[i]->size && o <= 4 && !about; o += 2)
+						if (mobs.count(b[o] | (b[o + 1] << 8)) || players.count(b[o] | (b[o + 1] << 8)))
+							about = b[o] | (b[o + 1] << 8);
+					floodCount[std::make_pair((int)got[i]->opcode, about)]++;
+				}
+				if (NowMs() - floodSince >= 1000)
+				{
+					std::pair<int, int> top(0, 0);
+					int most = 0, all = 0;
+					for (std::map<std::pair<int, int>, int>::iterator it = floodCount.begin(); it != floodCount.end(); ++it)
+					{
+						all += it->second;
+						if (it->second > most) { most = it->second; top = it->first; }
+					}
+					if (most >= 100 && NowMs() - lastFlood > 5000)
+					{
+						Anomaly(charname, st.zone, "packet_flood", "opcode=0x%04x per_s=%d of=%d target=%s(%d) level=%d", top.first, most, all,
+						        mobs.count(top.second) ? mobs[top.second].name.c_str() : players.count(top.second) ? players[top.second].name.c_str() : "-",
+						        top.second, mobs.count(top.second) ? mobs[top.second].level : 0);
+						lastFlood = NowMs();
+					}
+					floodCount.clear();
+					floodSince = NowMs();
+				}
 				for (size_t i = 0; i < got.size(); i++)
 				{
 					const Packet* p = got[i];
@@ -2630,7 +2741,7 @@ namespace
 						int id = b[0] | (b[1] << 8);
 						int cur = b[4] | (b[5] << 8) | (b[6] << 16) | (b[7] << 24);
 						int max = b[8] | (b[9] << 8) | (b[10] << 16) | (b[11] << 24);
-						if (id == st.myId && max > 0) { myHp = cur * 100 / max; myMaxHp = max; }
+						if (id == st.myId && max > 0) { myHp = cur * 100 / max; myMaxHp = max; knockedOut = cur <= 0; }
 						else if (mobs.count(id)) mobs[id].hp = max > 0 ? cur * 100 / max : cur;
 						else if (players.count(id)) players[id].hp = max > 0 ? cur * 100 / max : cur;
 					}
@@ -2716,8 +2827,20 @@ namespace
 							BotLog(charname, st.zone, "action=ZoneLine to=%s at=%.0f,%.0f", to.c_str(), meX, meY);
 							Anomaly(charname, st.zone, "zone_line", "to=%s at=%.0f,%.0f", to.c_str(), meX, meY);
 							float dx = campX - meX, dy = campY - meY, d = sqrtf(dx * dx + dy * dy) + 0.01f;
-							meX += dx / d * 40;
-							meY += dy / d * 40;
+							// (never past the camp, and in a dungeon not into the wall: then less far, or the camp itself)
+							float back = std::min(40.0f, d), bz;
+							while (walker.solid && back > 5 && !map.Walkable(meX, meY, map.Feet(meX, meY, meZ, zAbove), meX + dx / d * back, meY + dy / d * back,
+							       BotWalker::kStepUp, BotWalker::kEye, bz))
+								back -= 5;
+							if (walker.solid && back <= 5)
+							{
+								meX = campX; meY = campY; meZ = campZ;
+							}
+							else
+							{
+								meX += dx / d * back;
+								meY += dy / d * back;
+							}
 							sendPos(campX, campY, false);
 							if (state == Approach || state == Recover) { skip.insert(target); state = Seek; }
 						}
@@ -2922,35 +3045,18 @@ namespace
 							hs.hitsTaken++;
 							lastHitTaken = NowMs();
 							if (dmg > 0) hs.damageTaken += dmg;
-							// someone is on us: fight back, whatever we were doing (but running away)
-							if (from != target && state != Fight && state != Flee && state != Dead)
-							{
-								if (attackers.insert(from).second)
-								{
-									BotLog(charname, st.zone, "action=Attacked by=%s(%d) hp=%d%%", mobs[from].name.c_str(), from, myHp);
-									if (member && grouped)
-										gsay("help");
-								}
-								sit(false);
-								target = from;
-								state = Seek;	// so that the change is logged
-								if (!member && isDanger(from))
-								{
-									// a named far above us: no fight to win, run to the camp (its guards), or
-									// straight away from it when we are already there
-									fleeX = campX; fleeY = campY;
-									if (fabsf(meX - campX) + fabsf(meY - campY) < 40)
-									{
-										float dx = meX - mobs[from].x, dy = meY - mobs[from].y, d = sqrtf(dx * dx + dy * dy) + 0.01f;
-										fleeX = meX + dx / d * 150; fleeY = meY + dy / d * 150;
-									}
-									if (nearZoneLine(fleeX, fleeY)) { fleeX = campX; fleeY = campY; }
-									attack(false);
-									setState(Flee, "attacked by a named");
-								}
-								else
-									setState(Approach, "attacked");
-							}
+							attackedBy(from);
+						}
+					}
+					else if (p->opcode == (int16)0x4620 && p->size >= 34)	// CastOn_Struct: target, source, spell at 32
+					{
+						// a monster's spell on us, resisted or not: a root or a poison does no damage to notice at once
+						int to = b[0] | (b[1] << 8), from = b[4] | (b[5] << 8);
+						if (to == st.myId && from != st.myId && mobs.count(from))
+						{
+							BotLog(charname, st.zone, "action=MobCast by=%s(%d) level=%d spell=%d hp=%d%%", mobs[from].name.c_str(), from, mobs[from].level, b[32] | (b[33] << 8), myHp);
+							lastHitTaken = NowMs();
+							attackedBy(from);
 						}
 					}
 					else if (p->opcode == kDeath && p->size >= 8)
@@ -2967,6 +3073,8 @@ namespace
 								hs.corpseDrink = drink;
 							}
 							BotLog(charname, st.zone, "action=Killed by=%s(%d)", mobs.count(killer) ? mobs[killer].name.c_str() : "?", killer);
+							if (killer == target && !beatenBy.count(killer))
+								lostTo(killer);	// (a flight already counted it)
 							hs.sayDeath = true;
 							setState(Dead, "killed");
 							died = true;
@@ -2974,6 +3082,7 @@ namespace
 						else if (mobs.count(id))
 						{
 							mobs[id].alive = false;
+							beatenBy.erase(id);
 							if (id == target && state != Dead && member)
 							{
 								// the leader loots; a member goes back to following
@@ -3000,6 +3109,12 @@ namespace
 									expectExpLevel = mobs[id].level;
 								}
 								BotLog(charname, st.zone, "action=Kill target=%s(%d) level=%d hits=%d hp=%d%%", mobs[id].name.c_str(), id, mobs[id].level, fightHits, myHp);
+								if (myHp >= 50 && hs.caution && ++hs.easyKills >= 10)
+								{
+									hs.caution--;
+									hs.easyKills = 0;
+									BotLog(charname, st.zone, "action=Caution levels=%d why=easy", hs.caution);
+								}
 								attack(false);
 								uint32_t corpse = target;	// an NPC's corpse keeps its id
 								z.Send(0x4e20, &corpse, sizeof(corpse));	// OP_LootRequest
@@ -3017,6 +3132,22 @@ namespace
 			float step = speed * (now - lastTick) / 1000.0f;
 			lastTick = now;
 			bool underAttack = now - lastHitTaken < 6000;
+			// unconscious: nothing to do but wait for the blow or the first point back
+			if (knockedOut && state != Dead)
+			{
+				if (!downSince)
+				{
+					BotLog(charname, st.zone, "action=Unconscious target=%s hp=%d%%", mobs.count(target) ? mobs[target].name.c_str() : "-", myHp);
+					attack(false);
+					downSince = now;
+				}
+			}
+			else if (downSince && state != Dead)
+			{
+				BotLog(charname, st.zone, "action=Awake after=%ld hp=%d%%", (now - downSince) / 1000, myHp);
+				downSince = 0;
+				setState(underAttack ? Seek : Rest, "awake");
+			}
 			if (expectExpBy && now > expectExpBy)
 			{
 				Anomaly(charname, st.zone, "exp_missing", "kill=%s level=%d my_level=%d grouped=%d", expectExpFrom.c_str(), expectExpLevel, myLevel, grouped ? 1 : 0);
@@ -3087,7 +3218,7 @@ namespace
 				BotLog(charname, st.zone, "action=Invite name=%s", n.c_str());
 			}
 			// healer: the lowest group member under 60 %, in range
-			if (healGem >= 0 && grouped && state != Dead && state != Recover && now >= castUntil)
+			if (healGem >= 0 && grouped && state != Dead && state != Recover && !downSince && now >= castUntil)
 			{
 				int low = myMaxHp ? myHp : 100, lowId = st.myId;
 				std::string lowName = charname;
@@ -3115,14 +3246,14 @@ namespace
 			// a dangerous NPC roams close (3 levels above us or more, not a guard, not known friendly):
 			// step away before it notices us, as a player keeping an eye on a named that wanders
 			bool avoided = false;
-			if (!member && !underAttack && (state == Seek || state == Rest))
+			if (!underAttack && !downSince && (state == Seek || state == Rest))
 			{
 				int dangerId = 0;
 				float nearest = 70;
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
 					float d = sqrtf((it->second.x - meX) * (it->second.x - meX) + (it->second.y - meY) * (it->second.y - meY));
-					if (d < nearest && isDanger(it->first)) { nearest = d; dangerId = it->first; }
+					if (d < nearest && (member ? isDeadly(it->first) : isDanger(it->first))) { nearest = d; dangerId = it->first; }
 				}
 				if (dangerId)
 				{
@@ -3138,7 +3269,11 @@ namespace
 						lastAvoid = now;
 					}
 					sit(false);
+					// a few steps aside, toward no place in particular: not worth a search in a dungeon
+					bool search = walker.paths;
+					walker.paths = search && !walker.solid;
 					walkTo(tx, ty, meZ, step, 0);
+					walker.paths = search;
 					if (state == Rest)
 						setState(Seek, "danger near");
 					avoided = true;
@@ -3155,7 +3290,7 @@ namespace
 				sit(false);
 				break;
 			}
-			if (!avoided) switch (state)
+			if (!avoided && !downSince) switch (state)
 			{
 			case Seek:
 			{
@@ -3225,7 +3360,7 @@ namespace
 						break;
 					}
 				}
-				int maxPrey = myLevel + (members.empty() ? 0 : 2);	// white and below; a group takes yellow too
+				int maxPrey = std::max(1, myLevel + (members.empty() ? 0 : 2) - hs.caution);	// white and below; a group takes yellow too
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
 					const Mobile& m = it->second;
@@ -3238,6 +3373,8 @@ namespace
 						continue;
 					// close to us and to the camp (near the zone-in, guards help against what roams)
 					float d = sqrtf((m.x - meX) * (m.x - meX) + (m.y - meY) * (m.y - meY)) + fromCamp;
+					if (walker.solid)
+						d += fabsf(m.z - meZ) * 4;	// another floor: far by foot
 					if (d < best) { best = d; target = it->first; }
 				}
 				if (target)
@@ -3258,11 +3395,15 @@ namespace
 				else
 				{
 					// nothing to hunt: stroll around the camp, as a player waiting for a respawn
-					if (now - lastNoPrey > 30000 || walkTo(roamX, roamY, campZ, step * 0.5f, 3))
+					if (now - lastNoPrey > 30000 || walkTo(roamX, roamY, campZ, step * 0.5f, 3) || noWay)
 					{
 						float a = (rand() % 360) * 3.14159f / 180, r = 30 + rand() % 120;
 						roamX = campX + r * cosf(a);
 						roamY = campY + r * sinf(a);
+						if (walker.solid && fabsf(map.Ground(roamX, roamY, campZ + 8) - campZ) > 40)
+						{
+							roamX = campX; roamY = campY;	// in the rock
+						}
 						if (nearZoneLine(roamX, roamY)) { roamX = campX; roamY = campY; }
 						if (now - lastNoPrey > 30000)
 							BotLog(charname, st.zone, "action=NoPrey roam=%.0f,%.0f", roamX, roamY);
@@ -3326,13 +3467,13 @@ namespace
 				}
 				if (state == Fight && myMaxHp && myHp < 50 && castHeal("fighting"))
 					break;
-				if (state == Fight && myHp < 20 && m.hp > 50 && myMaxHp && !fledThisFight)
+				if (state == Fight && myHp < 20 && m.hp > 50 && myMaxHp && beatenBy.insert(target).second)
 				{
 					float dx = meX - m.x, dy = meY - m.y, d = sqrtf(dx * dx + dy * dy) + 0.01f;
 					fleeX = meX + dx / d * 150;
 					fleeY = meY + dy / d * 150;
-					fledThisFight = true;
 					attack(false);
+					lostTo(target);
 					setState(Flee, "losing");
 					break;
 				}
@@ -3353,8 +3494,12 @@ namespace
 					if (d < 1)
 					{
 						if (d < 0.01f) { dx = 1; dy = 0; d = 1; }
-						meX = m.x + dx / d * 3;
-						meY = m.y + dy / d * 3;
+						float bx = m.x + dx / d * 3, by = m.y + dy / d * 3, bz;
+						if (!walker.solid || map.Walkable(meX, meY, map.Feet(meX, meY, meZ, zAbove), bx, by, BotWalker::kStepUp, BotWalker::kEye, bz))
+						{
+							meX = bx;
+							meY = by;
+						}
 					}
 					else
 						headingOffset += 64;
@@ -3373,7 +3518,6 @@ namespace
 					// hurt before we came (another bot hit it, then fled or died): whoever did the most damage
 					// is still on its hate list and gets the experience, as in classic EQ
 					sharedTarget = mobs[target].touched || mobs[target].hp < 100;
-					fledThisFight = false;
 					setState(Fight, "in reach");
 					waitSince = 0;
 					if (!members.empty())
@@ -3382,6 +3526,13 @@ namespace
 						lastAssistCall = NowMs();
 						askLine("inc", "group", ",\"mob\":\"" + JsonEscape(m.name) + "\"");
 					}
+				}
+				else if (noWay && state == Approach)
+				{
+					BotLog(charname, st.zone, "action=NoWay target=%s(%d) at=%.0f,%.0f,%.0f me=%.0f,%.0f,%.0f", m.name.c_str(), target, m.x, m.y, m.z, meX, meY, meZ);
+					walker.Reset();
+					skip.insert(target);
+					setState(Seek, "no way to it");
 				}
 				break;
 			}
@@ -3434,8 +3585,12 @@ namespace
 			}
 			case Flee:
 				// straight away from what beats us, then rest; one try per fight
-				if (walkTo(fleeX, fleeY, meZ, step * 1.5f, 5) || now - stateSince > 20000)
+				if (walkTo(fleeX, fleeY, meZ, step * 1.5f, 5) || noWay || now - stateSince > 20000)
+				{
+					if (!underAttack)
+						beatenBy.clear();	// (running works: it may again)
 					setState(underAttack ? Seek : Rest, underAttack ? "could not get away" : "got away");
+				}
 				break;
 			case Recover:
 			{
@@ -3451,7 +3606,11 @@ namespace
 					break;
 				}
 				if (!walkTo(c.x, c.y, c.z, step, 2))
+				{
+					if (noWay)
+						stateSince -= 120000;	// out of reach, said above at the next pass
 					break;
+				}
 				if (!c.alive)	// request sent: the items came right after it
 				{
 					if (now - recoverSentAt > 3000)
@@ -3558,9 +3717,11 @@ namespace
 			while (!deaths.empty() && NowMs() - deaths.front() > 600000) deaths.erase(deaths.begin());
 			if (deaths.size() >= 3)
 				Anomaly(charname, "-", "death_loop", "deaths_in_10_min=%d", (int)deaths.size());
-			// the zone moves the dead to their bind point; a new login finds them there
-			BotLog(charname, "-", "action=Respawn wait=15");
-			long until = NowMs() + 15000;
+			// the zone moves the dead to their bind point; a new login finds them there. Killed twice in ten
+			// minutes: what did it still roams there (or followed us), so take a break as a player would
+			int wait = deaths.size() >= 2 ? 300 : 15;
+			BotLog(charname, "-", "action=Respawn wait=%d", wait);
+			long until = NowMs() + wait * 1000L;
 			while (NowMs() < until && NowMs() < deadline)
 			{
 				struct timeval tv = { 0, 200000 };
@@ -3770,7 +3931,10 @@ namespace
 			float feet = map.Feet(meX, meY, meZ, zAbove);
 			while (NowMs() - start < 600000 && confirmed.empty() && !killed)
 			{
-				std::vector<Packet*> got = z->Poll(250);
+				// the whole quarter second, not until the first packet: a position sent per packet received, with two
+				// bots on the road, was a loop between them (each position is relayed to the other) that reached
+				// 800 positions a second for every player in the zone
+				std::vector<Packet*> got = z->PollFor(250);
 				for (size_t i = 0; i < got.size(); i++)
 				{
 					const Packet* p = got[i];
@@ -3982,7 +4146,7 @@ namespace
 			walker.Reset();
 			while (NowMs() - walkStart < 240000)	// to it (round what stands in the way, with a map), 20 units a second, stop 4 away
 			{
-				{ std::vector<Packet*> g = z->Poll(250); DeleteAll(g); }
+				{ std::vector<Packet*> g = z->PollFor(250); DeleteAll(g); }	// the whole time, as on the road
 				long now = NowMs();
 				float dx = mer.x - meX, dy = mer.y - meY, d = sqrtf(dx * dx + dy * dy), step = 20.0f * (now - last) / 1000.0f;
 				last = now;
