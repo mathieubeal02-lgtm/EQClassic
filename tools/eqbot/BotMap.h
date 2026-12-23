@@ -141,11 +141,24 @@ public:
 		return false;
 	}
 
+	// Zone lines to keep out of (squares: centre and half side): no step enters one, those inside may leave.
+	struct Line { float x, y, r; };
+	std::vector<Line> lines;
+	bool InLine(float x, float y) const
+	{
+		for (size_t i = 0; i < lines.size(); i++)
+			if (fabsf(x - lines[i].x) <= lines[i].r && fabsf(y - lines[i].y) <= lines[i].r)
+				return true;
+		return false;
+	}
+
 	// One step from (x, y), feet at z, to (nx, ny): the feet's height there, kNoGround when it cannot be
 	// taken. The highest surface within reach first, then the one under it (the way through a low arch
 	// goes under it, not onto it).
 	float StepTo(float x, float y, float z, float nx, float ny, float stepUp, float eye) const
 	{
+		if (!lines.empty() && InLine(nx, ny) && !InLine(x, y))
+			return kNoGround;
 		float from = z + stepUp;
 		for (int t = 0; t < 2; t++)
 		{

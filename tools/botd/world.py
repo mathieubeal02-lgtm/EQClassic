@@ -12,7 +12,7 @@ town (milestone 5).
 world.ini (see world.ini.example):
     [world]   bots, first, host, password, eqbot, logs, session_minutes = MIN-MAX, tick_seconds,
               curve = 24 numbers, the share of the bots online at each hour (local time)
-    [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or ->
+    [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or -> [camp x,y,z]
               in the order the bots climb it; they start in the first zone
 
 It never touches the database (setup-accounts.sh places the bots before the first run) and never
@@ -20,7 +20,8 @@ kills a bot: sessions end by themselves. One line per decision on stdout and in 
     t=<epoch> bot=world zone=- action=Start|End|Move|Population ...
 --dry-run HOURS plays the schedule against a simulated clock without starting any bot (the test);
 --verbose prints its decisions.
-Stops on Ctrl-C or TERM; the bots already playing finish their session.
+Stops on Ctrl-C or TERM; the bots already playing finish their session. On USR1 they log out now
+(population.sh stop, before the servers are restarted).
 """
 import collections
 import configparser
@@ -83,13 +84,15 @@ class Step:
         self.zone, self.min, self.max = zone, int(lo), int(hi)
         self.town = f[1] if len(f) > 1 and f[1] != '-' else ''
         self.npc = f[2] if len(f) > 2 and f[2] != '-' else ''
+        self.camp = f[3] if len(f) > 3 and f[3] != '-' else ''
 
 
 class Bot:
     def __init__(self, index, zone):
         self.index, self.name, self.account = index, bot_name(index), 'bot_%03d' % index
         self.zone, self.level = zone, 1
-        self.proc, self.until, self.back_at, self.sessions = None, 0, 0, 0
+        self.home = None	# the zone of its last hunt
+        self.proc, self.until, self.back_at, self.sessions, self.strayed = None, 0, 0, 0, 0
 
 
 class World:
@@ -108,7 +111,8 @@ class World:
         if len(self.curve) != 24:
             raise SystemExit('curve: 24 numbers, one per hour')
         self.ladder = [Step(z, s) for z, s in cfg['ladder'].items()] if cfg.has_section('ladder') else [Step('innothule', '1-60')]
-        self.graph = load_lines(os.path.join(HERE, w.get('zonelines', 'paths/zonelines.tsv')))
+        self.lines = os.path.join(HERE, w.get('zonelines', 'paths/zonelines.tsv'))
+        self.graph = load_lines(self.lines)
         first, count = int(w.get('first', '1')), int(w.get('bots', '16'))
         self.bots = [Bot(i, self.ladder[0].zone) for i in range(first, first + count)]
         self.out = None
@@ -128,7 +132,8 @@ class World:
             self.out.flush()
 
     def read_log(self, bot):
-        """The zone and level of the bot's last zone-in, from its log."""
+        """The zone and level of the bot's last zone-in, from its log; the zone it walked to since, if any (asked
+        to leave during a trip to town, it stays there)."""
         try:
             text = open(os.path.join(self.logs, bot.name + '.log'), errors='replace').read()
         except OSError:
@@ -136,9 +141,16 @@ class World:
         m = re.findall(r'bot=\S+ zone=(\S+) action=EnterZone .*?level=(\d+)', text)
         if m:
             bot.zone, bot.level = m[-1][0], int(m[-1][1])
+        z = re.findall(r'action=(?:Zoned from=\S+ to=(\S+)|EnterZone)', text)
+        if z and z[-1]:
+            bot.zone = z[-1]
 
     def step_for(self, bot):
-        """The ladder step the bot should hunt in: the first whose top level it has not passed."""
+        """The ladder step the bot should hunt in: the first whose top level it has not passed. The one it hunts in
+        already while it is at most a level short of it: a death takes a level back, and its corpse is there."""
+        for s in self.ladder:
+            if s.zone == bot.home and s.min - 1 <= bot.level <= s.max:
+                return s
         for s in self.ladder:
             if bot.level <= s.max:
                 return s
@@ -154,7 +166,7 @@ class World:
         if step.zone != bot.zone and not legs:
             self.say(now, 'Move', bot=bot.name, result='no_route', **{'from': bot.zone, 'to': step.zone})
             step = next((s for s in self.ladder if s.zone == bot.zone), step)	# stay where it is
-        bot.until, bot.sessions = now + minutes * 60, bot.sessions + 1
+        bot.until, bot.sessions, bot.home = now + minutes * 60, bot.sessions + 1, step.zone
         self.say(now, 'Start', bot=bot.name, level=bot.level, zone=step.zone, minutes=minutes, town=step.town or '-')
         if legs:
             self.say(now, 'Move', bot=bot.name, level=bot.level, route=','.join(legs), **{'from': bot.zone})
@@ -162,7 +174,8 @@ class World:
             bot.proc = True
             bot.zone = step.zone
             return
-        env = dict(os.environ, EQBOT_LFG='1')
+        # its camp: a point of the ladder, or where the bot is bound. Awake in another zone, it stops (code 3)
+        env = dict(os.environ, EQBOT_LFG='1', EQBOT_CAMP=step.zone + (':' + step.camp if step.camp else ''))
         if step.town:
             env['EQBOT_TOWN'] = step.town
         if step.npc:
@@ -171,7 +184,7 @@ class World:
         log = open(os.path.join(self.logs, bot.name + '.log'), 'a')
         if legs:
             # walk there first; the hunt's own login retries wait out World's minute after the travel session
-            travel = [self.eqbot, 'travel', self.host, bot.account, self.password, bot.name, ','.join(legs)]
+            travel = [self.eqbot, 'travel', self.host, bot.account, self.password, bot.name, ','.join(legs), self.lines]
             cmd = ['/bin/sh', '-c', ' '.join(shlex.quote(a) for a in travel) + ' ; exec ' + ' '.join(shlex.quote(a) for a in hunt)]
         else:
             cmd = hunt
@@ -184,11 +197,16 @@ class World:
             done = now >= b.until if self.dry else b.proc.poll() is not None
             if not done:
                 continue
+            elsewhere = not self.dry and b.proc.returncode == 3
             b.proc = None
             if not self.dry:
                 self.read_log(b)
             # away for a while: a short break more often than a long one
             away = random.choice([10, 20, 30, 60, 120])
+            # died and bound in another zone: back at once (World refuses a login for a minute), three times at most
+            b.strayed = b.strayed + 1 if elsewhere else 0
+            if 0 < b.strayed <= 3:
+                away = 1
             b.back_at = now + away * 60
             self.say(now, 'End', bot=b.name, zone=b.zone, level=b.level, sessions=b.sessions, away=away)
 
@@ -203,9 +221,27 @@ class World:
                 self.start(min(pool, key=lambda b: (b.back_at, b.index)), now)	# one login a tick
         return len(online), want
 
+    def send_home(self, wait=90):
+        """TERM to every bot playing (eqbot hunt logs out), KILL to who is still there after `wait` s."""
+        for sig, patience in ((signal.SIGTERM, wait), (signal.SIGKILL, 5)):
+            left = [b for b in self.bots if b.proc is not None and b.proc.poll() is None]
+            for b in left:
+                try:
+                    os.killpg(b.proc.pid, sig)	# its own session: the travel, the shell and the hunt
+                except ProcessLookupError:
+                    pass
+            until = time.time() + patience
+            while time.time() < until and any(b.proc.poll() is None for b in left):
+                time.sleep(0.2)
+
     def run(self):
         stop = [False]
+        home = [False]
         signal.signal(signal.SIGTERM, lambda *a: stop.__setitem__(0, True))
+
+        def leave(*a):
+            stop[0] = home[0] = True
+        signal.signal(signal.SIGUSR1, leave)
         last_report = 0
         try:
             while not stop[0]:
@@ -214,9 +250,14 @@ class World:
                 if now - last_report >= 600:
                     self.say(now, 'Population', online=online, wanted=want, hour=time.localtime(now).tm_hour)
                     last_report = now
-                time.sleep(self.tick)
+                until = now + self.tick
+                while time.time() < until and not stop[0]:
+                    time.sleep(0.5)
         except KeyboardInterrupt:
             pass
+        if home[0]:
+            self.send_home()
+            self.reap(time.time())
         self.say(time.time(), 'Stop', online=sum(b.proc is not None for b in self.bots))
 
     def dry_run(self, hours, start=None):
