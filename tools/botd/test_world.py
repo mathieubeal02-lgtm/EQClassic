@@ -58,6 +58,8 @@ def main():
     bot.home, bot.level = None, 6
     step = many.step_for(bot)
     check((step.key, step.zone, step.camp) == ('innothule.frogs', 'innothule', '1,2,3'), 'ladder: a second camp in the same zone')
+    check([world.Step('a', v).party for v in ('1-4 grobb', '1-4 grobb Ootok 1,2,3', '1-4 grobb Ootok 1,2,3 3', '1-4 - - - 6')] == [0, 0, 3, 6]
+          and world.Step('a', '1-4 - - - 6').camp == '', 'ladder: a camp for groups')
     bot.home, bot.level = 'innothule.frogs', 4
     check(many.step_for(bot).key == 'innothule.frogs', 'ladder: a level lost by dying, still at the same camp')
     bot.worn = 2

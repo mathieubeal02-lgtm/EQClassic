@@ -2,7 +2,10 @@
 #ifndef EQBOT_PREY_H
 #define EQBOT_PREY_H
 
+#include <algorithm>
 #include <cmath>
+#include <map>
+#include <string>
 
 // A mob red to us that scowls at us attacks from 68 units (145 / sqrt(4.5), AddHateToCloseMobs in Zone/Source/NpcAI.cpp)
 // and looks round every 1.25 s: a bot stays this far from it, and does not pass closer on its way.
@@ -63,6 +66,81 @@ const int kFighters = 3;
 inline bool TeamPrey(int myLevel, int mobLevel)
 {
 	return mobLevel >= myLevel - 1;
+}
+
+// Monsters that come to each other's help: the zone goes by faction, we by what the name says (two orcs, two kobolds;
+// rats and snakes never do). They come from 65 units (145 / sqrt(5), NpcAI.cpp), unless green to the one attacked.
+const float kHelpRange = 75;
+inline bool Kin(const std::string& a, const std::string& b)
+{
+	static const char* kPeoples[] = { "orc", "kobold", "froglok", "gnoll", "goblin", "lizard", "ervish", "madm", "bandit", "brigand", "pixie",
+	                                  "brownie", "aviak", "minotaur", "ghoul", "zombie", "skeleton", "mumm" };
+	for (size_t i = 0; i < sizeof(kPeoples) / sizeof(kPeoples[0]); i++)
+		if (a.find(kPeoples[i]) != std::string::npos && b.find(kPeoples[i]) != std::string::npos)
+			return true;
+	return false;
+}
+
+// How many helpers may stand by a prey: none for one or two of us, one for three or four, two for more. Three orc
+// warriors together killed three bots of level 11, who were above each of them.
+inline int HelpersAllowed(int myLevel, int fighters)
+{
+	return myLevel <= 5 ? 1 : (fighters - 1) / 2;
+}
+
+// On the road: the point to walk to so as to pass a hostile mob at (mx, my) at a distance, on the side we are already
+// on; false when the way from (x, y) to (gx, gy) does not come near it, or it is still far.
+inline bool PassRound(float x, float y, float gx, float gy, float mx, float my, float& tx, float& ty)
+{
+	float dx = gx - x, dy = gy - y, d = sqrtf(dx * dx + dy * dy);
+	float away = sqrtf((mx - x) * (mx - x) + (my - y) * (my - y));
+	if (d < 1 || away > 250)
+		return false;
+	dx /= d; dy /= d;
+	float ahead = std::min(d, 250.0f);
+	if ((mx - x) * dx + (my - y) * dy < 0 || DistToWalk(mx, my, x, y, x + dx * ahead, y + dy * ahead) >= kPassBy)
+		return false;
+	float side = dx * (my - y) - dy * (mx - x) > 0 ? -1.0f : 1.0f;	// it is on our left: pass on its right
+	tx = mx - dy * side * (kKeepAway + 20);
+	ty = my + dx * side * (kKeepAway + 20);
+	return true;
+}
+
+// A detour once chosen is walked to its end, for so long at most, and that mob forgotten for a while: with the choice
+// made again at each step, a bot before a tree went to and fro between the detour and its road for ten minutes.
+struct Detour
+{
+	int id = 0;	// the mob we pass (0: none)
+	float x = 0, y = 0;
+	long until = 0;
+	std::map<int, long> past;	// passed, and until when we do not look at it again: longer each time (it stands in the only way)
+	std::map<int, int> times;
+
+	bool Walking(float meX, float meY, long now)
+	{
+		if (id && now < until && sqrtf((x - meX) * (x - meX) + (y - meY) * (y - meY)) > 15)
+			return true;
+		if (id)
+		{
+			int n = ++times[id];
+			past[id] = now + 10000L * n * n;
+		}
+		id = 0;
+		return false;
+	}
+	bool Past(int mob, long now) const { std::map<int, long>::const_iterator it = past.find(mob); return it != past.end() && now < it->second; }
+	void Start(int mob, float tx, float ty, float meX, float meY, float speed, long now)
+	{
+		id = mob; x = tx; y = ty;
+		until = now + 2000 + (long)(sqrtf((x - meX) * (x - meX) + (y - meY) * (y - meY)) / speed * 1500);
+	}
+};
+
+// Whom a hunter of a camp for groups invites: a bot of the same camp, of about its level. A bot alone invites only those after
+// it in the alphabet (two of them would invite each other, and each lead a group of its own); a leader, anyone.
+inline bool WorthInviting(int myLevel, const std::string& me, int size, int wanted, int level, const std::string& name, float distance)
+{
+	return size < wanted && distance < 800 && level >= myLevel - 3 && level <= myLevel + 3 && (size > 1 || me < name);
 }
 
 // The highest level a bot takes on alone. From level 6, two below: at level 8 it lost both its fights with level 8 giant

@@ -191,6 +191,25 @@ int main()
 	EXPECT(CommonName("a_rat") && CommonName("giant_water_moccasin") && !CommonName("Gwynn_Marthank") && !CommonName(""));
 	EXPECT(TeamPrey(8, 8) && TeamPrey(8, 7) && !TeamPrey(8, 6) && TeamPrey(7, 8));
 	EXPECT(SoloMax(1) == 1 && SoloMax(5) == 5 && SoloMax(6) == 4 && SoloMax(9) == 7);
+	{
+		float tx = 0, ty = 0;
+		EXPECT(PassRound(0, 0, 1000, 0, 200, 30, tx, ty) && fabsf(tx - 200) < 0.01f && ty < -80);	// on our left: by its right
+		EXPECT(PassRound(0, 0, 1000, 0, 200, -30, tx, ty) && ty > 80);
+		EXPECT(!PassRound(0, 0, 1000, 0, 200, 120, tx, ty) && !PassRound(0, 0, 1000, 0, -50, 0, tx, ty) && !PassRound(0, 0, 1000, 0, 600, 0, tx, ty));
+	}
+	{
+		Detour d;
+		EXPECT(!d.Walking(0, 0, 1000));
+		d.Start(7, 100, 0, 0, 0, 32.5f, 1000);
+		EXPECT(d.Walking(50, 0, 3000) && !d.Past(7, 3000));
+		EXPECT(!d.Walking(90, 0, 4000) && d.id == 0 && d.Past(7, 4000) && !d.Past(7, 15000));	// there
+		d.Start(8, 100, 0, 0, 0, 32.5f, 20000);
+		EXPECT(!d.Walking(0, 0, 40000) && d.Past(8, 40000));	// it leads nowhere
+	}
+	EXPECT(Kin("an_orc_warrior", "an_orc_cleric") && Kin("a_kobold_hunter", "a_lesser_kobold") && !Kin("a_giant_rat", "a_large_rat") && !Kin("an_orc_warrior", "a_zombie"));
+	EXPECT(HelpersAllowed(9, 1) == 0 && HelpersAllowed(9, 2) == 0 && HelpersAllowed(9, 3) == 1 && HelpersAllowed(3, 1) == 1);
+	EXPECT(WorthInviting(9, "Botae", 1, 3, 8, "Botai", 50) && !WorthInviting(9, "Botai", 1, 3, 9, "Botae", 50) && WorthInviting(9, "Botai", 2, 3, 9, "Botae", 50));
+	EXPECT(!WorthInviting(9, "Botae", 3, 3, 9, "Botai", 50) && !WorthInviting(9, "Botae", 1, 3, 5, "Botai", 50) && !WorthInviting(9, "Botae", 1, 3, 9, "Botai", 900));
 	EXPECT(AttacksFirst(-0x300) && AttacksFirst(-0x200) && !AttacksFirst(-0x100) && !AttacksFirst(-1) && !AttacksFirst(0) && !AttacksFirst(0x500));
 
 	// a better weapon: a quarter better, within half of the purse

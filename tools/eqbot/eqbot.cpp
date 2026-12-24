@@ -2377,6 +2377,7 @@ namespace
 				return;
 			for (std::map<int, Mobile>::iterator it = players.begin(); it != players.end(); ++it)
 				if (it->second.name == si.name) { players.erase(it); break; }	// logged in again: a new id
+			mobs.erase(si.id);	// the id of a monster long dead: its moves went to that one, and the player stood still for us
 			players[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
 		};
 		if (pp.empty())
@@ -2407,7 +2408,15 @@ namespace
 				if (b > a) invitees.push_back(l.substr(a, b - a));
 			}
 		}
-		const bool member = getenv("EQBOT_ROLE") && std::string(getenv("EQBOT_ROLE")) == "member";
+		const bool bornMember = getenv("EQBOT_ROLE") && std::string(getenv("EQBOT_ROLE")) == "member";
+		// The living world (EQBOT_LFG): a hunter becomes a member when somebody it accepts invites it, a player or, at a
+		// camp for groups (EQBOT_PARTY=<size>), another hunter, and hunts on its own again once it is out of the group.
+		const bool joins = getenv("EQBOT_LFG") && !bornMember && invitees.empty();
+		const int party = joins && getenv("EQBOT_PARTY") ? atoi(getenv("EQBOT_PARTY")) : 0;
+		bool member = bornMember;
+		long leaderLostAt = 0;
+		std::map<std::string, int> healedLast;	// who we healed in this fight, and their health then
+		std::map<std::string, long> strayAt;	// leader: since when a member is out of sight
 		bool grouped = false, following = true;
 		std::string leaderName;
 		std::set<std::string> members, medding;	// group members but us; who said "oom"
@@ -2529,7 +2538,9 @@ namespace
 			const char* tn = mobs.count(target) ? mobs[target].name.c_str() : myCorpses.count(target) ? myCorpses[target].name.c_str() : "-";
 			BotLog(charname, st.zone, "action=%s target=%s(%d) hp=%d%% why=%s", names[s], tn, target, myHp, why);
 		};
+		long posSentAt = 0;
 		auto sendPos = [&](float tx, float ty, bool walking) {
+			posSentAt = NowMs();
 			unsigned char u[15];
 			memset(u, 0, sizeof(u));
 			short y = (short)meY, x = (short)meX, zz = (short)(meZ * 10);
@@ -2667,15 +2678,16 @@ namespace
 			return n;
 		};
 		// a bot close to that mob, in health, that would come and help against it
-		auto mateNear = [&](int id) {
+		auto matesNear = [&](int id) {
+			int n = 0;
 			for (std::map<int, Mobile>::iterator it = players.begin(); it != players.end(); ++it)
 			{
 				const Mobile& p = it->second;
 				if (it->first != st.myId && p.alive && p.hp >= 80 && IsBotName(p.name) && TeamPrey(p.level, mobs[id].level) && mobs[id].level <= p.level + 1 &&
 				    fabsf(p.x - mobs[id].x) < 150 && fabsf(p.y - mobs[id].y) < 150)
-					return true;
+					n++;
 			}
-			return false;
+			return n;
 		};
 		std::map<int, long> considered;	// the strong ones, and when we asked
 		auto consider = [&](int id) {
@@ -2787,6 +2799,17 @@ namespace
 			meX += dx / dist * s; meY += dy / dist * s; meZ = tz;	// no map: straight at the target's height
 			sendPos(tx, ty, true);
 			return false;
+		};
+		auto invite = [&](int id, const std::string& n) {
+			lastInvite[n] = NowMs();
+			uint16_t t[2] = { (uint16_t)id, 0 };	// the zone sends the invite to our target
+			z.Send(kClientTarget, t, sizeof(t));
+			unsigned char gi[91];	// GroupInvite: invited[30], inviter[30], unknown[31]
+			memset(gi, 0, sizeof(gi));
+			strncpy((char*)gi, n.c_str(), 29);
+			strncpy((char*)gi + 30, charname.c_str(), 29);
+			z.Send((int16)0x4020, gi, sizeof(gi));
+			BotLog(charname, st.zone, "action=Invite name=%s", n.c_str());
 		};
 		// someone is on us: fight back, whatever we were doing (but running away)
 		auto attackedBy = [&](int from) {
@@ -2908,6 +2931,7 @@ namespace
 								continue;
 							}
 							mobs[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
+							players.erase(si.id);
 							skip.erase(si.id);
 							faction.erase(si.id);
 							attackers.erase(si.id);	// the zone gives a dead one's id to the next spawn
@@ -3024,11 +3048,16 @@ namespace
 							if (state == Approach || state == Recover) { skip.insert(target); state = Seek; }
 						}
 					}
+					else if (p->opcode == (int16)0x2b20 && p->size >= 2 && players.count(b[0] | (b[1] << 8)))	// DeleteSpawn: a player left
+						players.erase(b[0] | (b[1] << 8));
 					else if (p->opcode == (int16)0x4020 && p->size >= 60)	// GroupInvite: invited[30], inviter[30]
 					{
 						std::string invited((const char*)b, strnlen((const char*)b, 30)), inviter((const char*)b + 30, strnlen((const char*)b + 30, 30));
 						// join, or join again our leader (after a death, or a group refresh we misread)
-						if (invited == charname && invitees.empty() && (!grouped || inviter == leaderName))
+						bool wanted = !joins || !IsBotName(inviter) || (party > 1 && !hs.wantTown);
+						if (invited == charname && !wanted)
+							;	// a bot of a camp for groups on its way through ours, or we are about to go to town
+						else if (invited == charname && (joins ? members.empty() : invitees.empty()) && (!grouped || inviter == leaderName))
 						{
 							unsigned char gf[60];	// GroupFollow: leader[30], invited[30]
 							memset(gf, 0, sizeof(gf));
@@ -3038,15 +3067,18 @@ namespace
 							grouped = true;
 							following = true;
 							leaderName = inviter;
+							leaderLostAt = 0;
+							if (joins) member = true;
+							if (joins && state == Fight) gsay("help");	// in the middle of a fight of our own
 							BotLog(charname, st.zone, "action=Join leader=%s", inviter.c_str());
 						}
 					}
 					else if (p->opcode == (int16)0x4220 && p->size >= 60)	// GroupFollow relayed to the leader
 					{
 						std::string joined((const char*)b + 30, strnlen((const char*)b + 30, 30));
-						if (joined != charname && members.insert(joined).second)
+						if (joined != charname && (members.insert(joined).second || leaderName != charname))
 						{
-							grouped = true;
+							grouped = true;	// (the zone may have told us of the member first)
 							leaderName = charname;
 							BotLog(charname, st.zone, "action=Joined member=%s size=%d", joined.c_str(), (int)members.size() + 1);
 						}
@@ -3125,7 +3157,7 @@ namespace
 						else if (from == leaderName && member)
 						{
 							int lid = playerByName(leaderName);
-							if (text == "assist" && lid && healGem < 0)
+							if (text == "assist" && lid && (healGem < 0 || myClass != 2))	// (a cleric only heals; a shaman does both)
 							{
 								uint16_t a[2] = { (uint16_t)lid, 0 };	// /assist: the zone answers with the leader's target
 								z.Send((int16)0x0022, a, sizeof(a));
@@ -3225,6 +3257,19 @@ namespace
 						if (from == st.myId && to == target && dmg > 0) { hs.hitsDealt++; hs.damageDealt += dmg; fightHits++; lastHitDealt = NowMs(); headingOffset = 0; }
 						if (from != st.myId && players.count(from) && mobs.count(to))
 							mobs[to].touched = true;
+						// our leader fights, or is attacked: a player does not always say "assist"
+						if (member && joins && (state == Seek || state == Rest) && !medding.count(charname))
+						{
+							int lid = playerByName(leaderName), foe = lid && from == lid ? to : lid && to == lid ? from : 0;
+							if (foe && mobs.count(foe) && mobs[foe].alive && fabsf(mobs[foe].x - meX) < 200 && fabsf(mobs[foe].y - meY) < 200)
+							{
+								hs.assists++;
+								sit(false);
+								target = foe;
+								state = Seek;	// so that the change is logged
+								setState(Approach, "leader fights");
+							}
+						}
 						if (to == target && from != st.myId && players.count(from))
 							sharedTarget = true;	// another player hit it: the experience may go to them
 						if (to == st.myId && from && from != st.myId && !mobs.count(from) && !players.count(from))
@@ -3399,6 +3444,70 @@ namespace
 					hs.helpCorpse.clear();
 				}
 			}
+			// Standing or sitting too, as the client does: the zone passes a still player's position on every 10 s, and only
+			// when it gets one. Without, whoever comes near sees the bot where it was last (or no more).
+			if (now - posSentAt > 2000 && state != Dead && !downSince)
+				sendPos(meX, meY, false);
+			// the living world's groups: they last as long as their members are together
+			if (joins)
+			{
+				auto quit = [&](const std::string& who, const char* why) {
+					unsigned char gq[60];	// GroupDisband_Struct: who leaves[15], then nothing the zone reads
+					memset(gq, 0, sizeof(gq));
+					strncpy((char*)gq, who.c_str(), 14);
+					z.Send((int16)0x4420, gq, sizeof(gq));	// OP_GroupQuit
+					BotLog(charname, st.zone, "action=GroupQuit name=%s why=%s", who.c_str(), why);
+				};
+				auto near = [&](const std::string& n) {
+					int id = playerByName(n);
+					return id && players[id].alive && fabsf(players[id].x - meX) < 1000 && fabsf(players[id].y - meY) < 1000;
+				};
+				member = grouped && leaderName != charname && !leaderName.empty();
+				if (member)
+				{
+					if (near(leaderName)) leaderLostAt = 0;
+					else if (!leaderLostAt) leaderLostAt = now;
+					bool lost = leaderLostAt && now - leaderLostAt > 60000;
+					if (lost || (hs.wantTown && !underAttack && IsBotName(leaderName)))
+					{
+						quit(charname, lost ? "leader_gone" : "town");
+						grouped = member = false;
+						members.clear(); medding.clear();
+						leaderName.clear();
+						leaderLostAt = 0;
+					}
+				}
+				else if (!grouped)
+				{
+					members.clear(); medding.clear(); strayAt.clear();
+				}
+				invitees.assign(member ? members.end() : members.begin(), members.end());	// a leader waits for those it has
+				for (size_t k = 0; k < invitees.size(); k++)
+				{
+					const std::string n = invitees[k];
+					if (near(n)) { strayAt.erase(n); continue; }
+					if (!strayAt.count(n)) strayAt[n] = now;
+					if (now - strayAt[n] > 60000)	// dead, gone to town, or to sleep
+					{
+						quit(n, "member_gone");
+						strayAt.erase(n); members.erase(n); medding.erase(n);
+						if (members.empty()) { grouped = false; leaderName.clear(); }
+					}
+				}
+				if (party > 1 && !member && !underAttack && !hs.wantTown && (state == Seek || state == Rest) && worn.size() >= 7 &&
+				    fabsf(meX - campX) < campRadius && fabsf(meY - campY) < campRadius)
+					for (std::map<int, Mobile>::iterator it = players.begin(); it != players.end(); ++it)
+					{
+						const Mobile& p = it->second;
+						if (it->first == st.myId || !p.alive || !IsBotName(p.name) || members.count(p.name) || now - lastInvite[p.name] < 30000 ||
+						    fabsf(p.x - campX) > campRadius || fabsf(p.y - campY) > campRadius ||
+						    !WorthInviting(myLevel, charname, (int)members.size() + 1, party, p.level, p.name,
+						                   sqrtf((p.x - meX) * (p.x - meX) + (p.y - meY) * (p.y - meY))))
+							continue;
+						invite(it->first, p.name);
+						break;
+					}
+			}
 			// leader: invite who is missing (again after a death or a disconnect)
 			for (size_t k = 0; k < invitees.size(); k++)
 			{
@@ -3406,18 +3515,14 @@ namespace
 				int id = playerByName(n);
 				if (!id || members.count(n) || now - lastInvite[n] < 20000 || state == Dead)
 					continue;
-				lastInvite[n] = now;
-				uint16_t t[2] = { (uint16_t)id, 0 };	// the zone sends the invite to our target
-				z.Send(kClientTarget, t, sizeof(t));
-				unsigned char gi[91];	// GroupInvite: invited[30], inviter[30], unknown[31]
-				memset(gi, 0, sizeof(gi));
-				strncpy((char*)gi, n.c_str(), 29);
-				strncpy((char*)gi + 30, charname.c_str(), 29);
-				z.Send((int16)0x4020, gi, sizeof(gi));
-				BotLog(charname, st.zone, "action=Invite name=%s", n.c_str());
+				invite(id, n);
 			}
-			// healer: the lowest group member under 60 %, in range
-			if (healGem >= 0 && grouped && state != Dead && state != Recover && !downSince && now >= castUntil)
+			// healer: the lowest group member under 60 %, in range. One who fights too (a shaman) first joins the fight, and in
+			// it heals only as long as that gives back more than the monster takes: two of them healed each other to death,
+			// one of them from 100 units away, and nobody hit
+			const bool cleric = myClass == 2;
+			if (!cleric && state != Fight) healedLast.clear();
+			if (healGem >= 0 && grouped && state != Dead && state != Recover && !downSince && now >= castUntil && (cleric || (state != Approach && state != Flee)))
 			{
 				int low = myMaxHp ? myHp : 100, lowId = st.myId;
 				std::string lowName = charname;
@@ -3431,8 +3536,11 @@ namespace
 					float d = sqrtf((o.x - meX) * (o.x - meX) + (o.y - meY) * (o.y - meY));
 					if (d < 100 && o.hp < low) { low = o.hp; lowId = id; lowName = *it; }
 				}
-				if (low < 60)
-					cast(healGem, kMinorHealing, kMinorHealingMana, lowId, "Minor_Healing", lowName, "group member hurt");
+				int under = !cleric && state == Fight ? 40 : 60;
+				if (healedLast.count(lowName) && low <= healedLast[lowName])
+					under = 0;
+				if (low < under && cast(healGem, kMinorHealing, kMinorHealingMana, lowId, "Minor_Healing", lowName, "group member hurt") && !cleric && state == Fight)
+					healedLast[lowName] = low;
 			}
 			// a healer in a group tells when it needs to meditate, and when it is back (the group waits
 			// for its healer; a nuker out of mana just stops nuking)
@@ -3532,7 +3640,11 @@ namespace
 				target = 0;
 				// a fight starts healthy; but a rest that healed nothing (famished, no food left) is not
 				// tried again before things get worse: that bot sat for the whole session at 88%
-				if (myMaxHp && myHp < (restUseless ? 50 : 90) && !underAttack)
+				// (a member first joins its leader, and rests there)
+				int away = member && grouped && following ? playerByName(leaderName) : 0;
+				if (away && fabsf(players[away].x - meX) < 40 && fabsf(players[away].y - meY) < 40)
+					away = 0;
+				if (myMaxHp && myHp < (restUseless ? 50 : 90) && !underAttack && !away)
 				{
 					setState(Rest, "hurt");
 					break;
@@ -3598,19 +3710,29 @@ namespace
 						break;
 					}
 				}
+				int fighters = 1 + (int)members.size();	// (not those of our members who are away: dead, in town)
+				if (joins)
+					for (std::set<std::string>::iterator it = members.begin(); it != members.end(); ++it)
+					{
+						int id = playerByName(*it);
+						fighters -= !(id && players[id].alive && players[id].hp >= 50 && fabsf(players[id].x - meX) < 150 && fabsf(players[id].y - meY) < 150);
+					}
+				bool alone = fighters < 2;
 				int caution = std::max(hs.caution, worn.size() < 4 ? 4 : worn.size() < 7 || !worn.count(13) ? 2 : 0);	// (no equipment: see Worn)
-				int maxPrey = std::max(1, myLevel + (members.empty() ? 0 : 2) - caution);	// white and below; a group takes yellow too
+				int maxPrey = std::max(1, myLevel + (alone ? 0 : 2) - caution);	// white and below; a group takes yellow too
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
 					const Mobile& m = it->second;
 					if (!m.alive || skip.count(it->first) || !IsPreyName(m.name))
 						continue;
 					// hurt: someone's fight. We help bots with one of our level (or one above), as long as they are not enough
-					bool team = !member && members.empty() && TeamPrey(myLevel, m.level);
+					bool team = !member && alone && TeamPrey(myLevel, m.level);
 					int on = m.hp < 100 ? fightersOn(it->first) : 0;
-					if (members.empty() && m.hp >= 100 && m.level > SoloMax(myLevel) && !mateNear(it->first))
+					int mates = alone && m.hp >= 100 && m.level > SoloMax(myLevel) && m.level <= maxPrey + 1 ? matesNear(it->first) : 0;
+					if (alone && m.hp >= 100 && m.level > SoloMax(myLevel) && !mates)
 						continue;
-					if (m.level > maxPrey + (on ? 1 : 0) || (m.hp < 100 && (!team || on < 1 || on >= kFighters)))
+					// (three of us take on one of a level above: the giant moccasins where nobody is over level 7)
+					if (m.level > maxPrey + (on || mates > 1 ? 1 : 0) || (m.hp < 100 && (!team || on < 1 || on >= kFighters)))
 						continue;
 					if (faction.count(it->first) && faction[it->first] > 0)
 						continue;	// (asked when it was too strong for us)
@@ -3632,7 +3754,14 @@ namespace
 							nearer++;
 					if (team && nearer)
 						nearer--;	// two are welcome
-					d = PreyCost(d, myLevel, m.level, nearer);
+					int helpers = 0;	// who would come to its help
+					for (std::map<int, Mobile>::iterator k = mobs.begin(); k != mobs.end(); ++k)
+						if (k->first != it->first && k->second.alive && !ConsGreen(myLevel, k->second.level) &&
+						    fabsf(k->second.x - m.x) < kHelpRange && fabsf(k->second.y - m.y) < kHelpRange && Kin(m.name, k->second.name))
+							helpers++;
+					if (helpers > HelpersAllowed(myLevel, fighters))
+						continue;
+					d = PreyCost(d, myLevel, m.level, nearer) + helpers * 200;
 					if (d < best && !dangerOnTheWay(m.x, m.y)) { best = d; target = it->first; }
 				}
 				if (target)
@@ -3736,9 +3865,9 @@ namespace
 					}
 					break;
 				}
-				if (state == Fight && !members.empty() && now - lastAssistCall > 10000)
+				if (state == Fight && !members.empty() && now - lastAssistCall > 10000 && (!member || attackers.count(target)))
 				{
-					gsay("assist");
+					gsay(member && !bornMember && attackers.count(target) ? "help" : "assist");	// (a member's call is for what hit it)
 					lastAssistCall = now;
 				}
 				// a heal in the fight costs the swings of its cast: worth it while it gives back more than the mob takes.
@@ -3806,7 +3935,7 @@ namespace
 					sharedTarget = mobs[target].touched || mobs[target].hp < 100;
 					setState(Fight, "in reach");
 					waitSince = 0;
-					if (!members.empty())
+					if (!members.empty() && !member)
 					{
 						gsay("assist");
 						lastAssistCall = NowMs();
@@ -3834,7 +3963,7 @@ namespace
 					if (mobs.count(target) && !mobs[target].alive)
 						mobs.erase(target);
 					setState(Rest, lootedItems ? "looted" : "nothing to loot");
-					if (!members.empty()) gsay("sit");
+					if (!members.empty() && !member) gsay("sit");
 					target = 0;	// its id comes back with the next spawn: that one is not our prey
 				}
 				break;
@@ -3868,7 +3997,7 @@ namespace
 					sit(false);
 					restUseless = !healed && myMaxHp && myHp <= restStartHp;
 					setState(Seek, healed ? "rested" : "rested long enough");
-					if (!members.empty()) gsay("follow");
+					if (!members.empty() && !member) gsay("follow");
 				}
 				break;
 			}
@@ -4135,6 +4264,93 @@ namespace
 		}
 	}
 
+	// What a bot on the road keeps an eye on: the mobs much stronger than it, where they are, and whether they attack
+	// first (it considers them one by one, as a hunter does).
+	struct Lookout
+	{
+		struct Seen { std::string name; int level; float x, y; bool alive; };
+		std::map<int, Seen> mobs;
+		std::map<int, int> faction;
+		std::map<int, long> asked;
+		int myLevel;
+		Detour detour;
+		explicit Lookout(int level) : myLevel(level) {}
+		void Add(const std::vector<SpawnInfo>& spawns)
+		{
+			for (size_t i = 0; i < spawns.size(); i++)
+				if (spawns[i].npc == 1)
+				{
+					mobs[spawns[i].id] = Seen{ spawns[i].name, spawns[i].level, spawns[i].x, spawns[i].y, true };
+					faction.erase(spawns[i].id);
+				}
+		}
+		void Hear(const Packet* p)
+		{
+			const unsigned char* b = p->pBuffer;
+			if (p->opcode == kZoneSpawns)
+				Add(DecodeSpawns(std::vector<std::vector<unsigned char> >(1, std::vector<unsigned char>(b, b + p->size))));
+			else if (p->opcode == kNewSpawn && p->size >= 168)
+			{
+				std::vector<unsigned char> d(b, b + p->size);
+				Decrypt(d, 0, 0x65e7, 9, 13, false);
+				Add(std::vector<SpawnInfo>(1, ParseSpawn(&d[4])));
+			}
+			else if (p->opcode == kMobUpdate && p->size >= 4)
+				for (size_t o = 4; o + 15 <= p->size; o += 15)
+				{
+					std::map<int, Seen>::iterator it = mobs.find(b[o] | (b[o + 1] << 8));
+					if (it != mobs.end())
+					{
+						it->second.y = (short)(b[o + 5] | (b[o + 6] << 8));
+						it->second.x = (short)(b[o + 7] | (b[o + 8] << 8));
+					}
+				}
+			else if (p->opcode == kDeath && p->size >= 2 && mobs.count(b[0] | (b[1] << 8)))
+				mobs[b[0] | (b[1] << 8)].alive = false;
+			else if (p->opcode == (int16)0x3721 && p->size >= 12)
+				faction[b[4] | (b[5] << 8)] = (int)(b[8] | (b[9] << 8) | (b[10] << 16) | ((unsigned)b[11] << 24));
+		}
+		std::string Name(int id) const { std::map<int, Seen>::const_iterator it = mobs.find(id); return it == mobs.end() ? "?" : it->second.name; }
+		// Where to walk instead of straight to the goal, when a hostile one is on the way; asks about the ones ahead.
+		bool Round(EqSession& z, int myId, float x, float y, float gx, float gy, float& tx, float& ty)
+		{
+			long now = NowMs();
+			bool askedOne = false, walking = detour.Walking(x, y, now);
+			float nearest = 1e9f;
+			for (std::map<int, Seen>::iterator it = mobs.begin(); it != mobs.end(); ++it)
+			{
+				const Seen& m = it->second;
+				float d = sqrtf((m.x - x) * (m.x - x) + (m.y - y) * (m.y - y));
+				if (!m.alive || d > 400 || IsTownsfolkName(m.name) || !TooStrong(myLevel, m.level, !IsPreyName(m.name)))
+					continue;
+				if (!faction.count(it->first))
+				{
+					if (!askedOne && now - asked[it->first] > 5000)
+					{
+						unsigned char c[28];	// Consider_Struct
+						memset(c, 0, sizeof(c));
+						c[0] = myId & 0xff; c[1] = myId >> 8;
+						c[4] = it->first & 0xff; c[5] = it->first >> 8;
+						z.Send((int16)0x3721, c, sizeof(c));
+						asked[it->first] = now;
+						askedOne = true;
+					}
+					continue;	// (its answer comes before we do; the guards by Grobb's line sent bots back through it)
+				}
+				if (!AttacksFirst(faction[it->first]))
+					continue;
+				float ax, ay;
+				if (!walking && d < nearest && !detour.Past(it->first, now) && PassRound(x, y, gx, gy, m.x, m.y, ax, ay))
+				{
+					nearest = d;
+					detour.Start(it->first, ax, ay, x, y, kRunSpeed, now);
+				}
+			}
+			tx = detour.x; ty = detour.y;
+			return detour.id != 0;
+		}
+	};
+
 	const int16 kZoneChange = (int16)0xa320;	// ZoneChange_Struct: char name[32], zone name[16], 20 bytes
 
 	int TravelLegs(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname,
@@ -4212,7 +4428,13 @@ namespace
 			const float zAbove = ZAbove(pp.size() > 57 ? pp[56] | (pp[57] << 8) : 0);
 			if (!getenv("EQBOT_NOPATH"))	// turns alone get lost on a long road: without paths, straight as before
 				LoadZoneMap(map, st.zone);
+			for (size_t i = 0; i < lines.size(); i++)	// the other ways out of the zone: not through them
+				if (lines[i].zone == st.zone && lines[i].mode == 0 && lines[i].target != to)
+					map.lines.push_back(BotMap::Line{ lines[i].x, lines[i].y, lines[i].range + 3 });
 			float feet = map.Feet(meX, meY, meZ, zAbove);
+			Lookout lookout(pp.size() > 60 ? pp[60] : 1);
+			lookout.Add(DecodeSpawns(st.spawnPackets));
+			int avoided = 0;
 			while (NowMs() - start < 600000 && confirmed.empty() && !killed && !(g_leave && !teleported))	// (asked to leave between two zones: arrive first)
 			{
 				// the whole quarter second, not until the first packet: a position sent per packet received, with two
@@ -4223,16 +4445,13 @@ namespace
 				{
 					const Packet* p = got[i];
 					const unsigned char* b = p->pBuffer;
+					lookout.Hear(p);
 					if (p->opcode == (int16)0xf520 && p->size >= 12 && (b[4] | (b[5] << 8)) == 16 && myId == 0)
 						myId = b[8] | (b[9] << 8);
 					else if (p->opcode == kDeath && p->size >= 8 && myId && (b[0] | (b[1] << 8)) == myId)
 					{
 						int killer = b[4] | (b[5] << 8);
-						std::string by = "?";
-						std::vector<SpawnInfo> there = DecodeSpawns(st.spawnPackets);
-						for (size_t k = 0; k < there.size(); k++)
-							if (there[k].id == killer)
-								by = there[k].name;
+						std::string by = lookout.Name(killer);
 						BotLog(charname, st.zone, "action=Killed on_the_road=1 to=%s at=%.0f,%.0f by=%s(%d)", to.c_str(), meX, meY, by.c_str(), killer);
 						killed = true;
 					}
@@ -4265,7 +4484,7 @@ namespace
 				}
 				DeleteAll(got);
 				long now = NowMs();
-				float step = 20.0f * (now - last) / 1000.0f;
+				float step = kRunSpeed * (now - last) / 1000.0f;
 				last = now;
 				if (!teleported)
 				{
@@ -4273,9 +4492,16 @@ namespace
 					bool walking = d > 1;
 					if (walking && map.Loaded())
 					{
-						BotWalker::Step r = walker.Walk(map, meX, meY, feet, gx, gy, std::min(step, d), now);
+						float wx = gx, wy = gy;
+						bool round = lookout.Round(*z, myId, meX, meY, gx, gy, wx, wy);
+						if (round && lookout.detour.id != avoided)
+							BotLog(charname, st.zone, "action=PassRound of=%s(%d) level=%d pos=%.0f,%.0f by=%.0f,%.0f", lookout.Name(lookout.detour.id).c_str(), lookout.detour.id,
+							       lookout.mobs[lookout.detour.id].level, meX, meY, wx, wy);
+						if (round) avoided = lookout.detour.id;
+						else { wx = gx; wy = gy; }
+						BotWalker::Step r = walker.Walk(map, meX, meY, feet, wx, wy, std::min(step, d), now);
 						if (r.search)
-							BotLog(charname, st.zone, "action=%s to=%.0f,%.0f points=%d ms=%ld", r.search > 0 ? "Path" : "NoPath", gx, gy, r.points, r.ms);
+							BotLog(charname, st.zone, "action=%s to=%.0f,%.0f points=%d ms=%ld", r.search > 0 ? "Path" : "NoPath", wx, wy, r.points, r.ms);
 						if (r.through && line->mode == 0) meZ = line->z;
 						else meZ = feet + zAbove;
 					}
@@ -4469,7 +4695,7 @@ namespace
 			{
 				{ std::vector<Packet*> g = z->PollFor(250); DeleteAll(g); }	// the whole time, as on the road
 				long now = NowMs();
-				float dx = mer.x - meX, dy = mer.y - meY, d = sqrtf(dx * dx + dy * dy), step = 20.0f * (now - last) / 1000.0f;
+				float dx = mer.x - meX, dy = mer.y - meY, d = sqrtf(dx * dx + dy * dy), step = kRunSpeed * (now - last) / 1000.0f;
 				last = now;
 				if (d <= 4) break;
 				float s = std::min(step, d - 3);
