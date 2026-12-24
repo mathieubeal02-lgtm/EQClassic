@@ -2415,6 +2415,7 @@ namespace
 		const int party = joins && getenv("EQBOT_PARTY") ? atoi(getenv("EQBOT_PARTY")) : 0;
 		bool member = bornMember;
 		long leaderLostAt = 0;
+		std::map<std::string, int> healedLast;	// who we healed in this fight, and their health then
 		std::map<std::string, long> strayAt;	// leader: since when a member is out of sight
 		bool grouped = false, following = true;
 		std::string leaderName;
@@ -3256,6 +3257,19 @@ namespace
 						if (from == st.myId && to == target && dmg > 0) { hs.hitsDealt++; hs.damageDealt += dmg; fightHits++; lastHitDealt = NowMs(); headingOffset = 0; }
 						if (from != st.myId && players.count(from) && mobs.count(to))
 							mobs[to].touched = true;
+						// our leader fights, or is attacked: a player does not always say "assist"
+						if (member && joins && (state == Seek || state == Rest) && !medding.count(charname))
+						{
+							int lid = playerByName(leaderName), foe = lid && from == lid ? to : lid && to == lid ? from : 0;
+							if (foe && mobs.count(foe) && mobs[foe].alive && fabsf(mobs[foe].x - meX) < 200 && fabsf(mobs[foe].y - meY) < 200)
+							{
+								hs.assists++;
+								sit(false);
+								target = foe;
+								state = Seek;	// so that the change is logged
+								setState(Approach, "leader fights");
+							}
+						}
 						if (to == target && from != st.myId && players.count(from))
 							sharedTarget = true;	// another player hit it: the experience may go to them
 						if (to == st.myId && from && from != st.myId && !mobs.count(from) && !players.count(from))
@@ -3503,8 +3517,12 @@ namespace
 					continue;
 				invite(id, n);
 			}
-			// healer: the lowest group member under 60 %, in range
-			if (healGem >= 0 && grouped && state != Dead && state != Recover && !downSince && now >= castUntil)
+			// healer: the lowest group member under 60 %, in range. One who fights too (a shaman) first joins the fight, and in
+			// it heals only as long as that gives back more than the monster takes: two of them healed each other to death,
+			// one of them from 100 units away, and nobody hit
+			const bool cleric = myClass == 2;
+			if (!cleric && state != Fight) healedLast.clear();
+			if (healGem >= 0 && grouped && state != Dead && state != Recover && !downSince && now >= castUntil && (cleric || (state != Approach && state != Flee)))
 			{
 				int low = myMaxHp ? myHp : 100, lowId = st.myId;
 				std::string lowName = charname;
@@ -3518,8 +3536,11 @@ namespace
 					float d = sqrtf((o.x - meX) * (o.x - meX) + (o.y - meY) * (o.y - meY));
 					if (d < 100 && o.hp < low) { low = o.hp; lowId = id; lowName = *it; }
 				}
-				if (low < 60)
-					cast(healGem, kMinorHealing, kMinorHealingMana, lowId, "Minor_Healing", lowName, "group member hurt");
+				int under = !cleric && state == Fight ? 40 : 60;
+				if (healedLast.count(lowName) && low <= healedLast[lowName])
+					under = 0;
+				if (low < under && cast(healGem, kMinorHealing, kMinorHealingMana, lowId, "Minor_Healing", lowName, "group member hurt") && !cleric && state == Fight)
+					healedLast[lowName] = low;
 			}
 			// a healer in a group tells when it needs to meditate, and when it is back (the group waits
 			// for its healer; a nuker out of mana just stops nuking)
@@ -3689,16 +3710,14 @@ namespace
 						break;
 					}
 				}
-				bool alone = members.empty();	// (or our members are away: dead, in town)
-				if (joins && !alone)
-				{
-					alone = true;
-					for (std::set<std::string>::iterator it = members.begin(); it != members.end() && alone; ++it)
+				int fighters = 1 + (int)members.size();	// (not those of our members who are away: dead, in town)
+				if (joins)
+					for (std::set<std::string>::iterator it = members.begin(); it != members.end(); ++it)
 					{
 						int id = playerByName(*it);
-						alone = !(id && players[id].alive && players[id].hp >= 50 && fabsf(players[id].x - meX) < 150 && fabsf(players[id].y - meY) < 150);
+						fighters -= !(id && players[id].alive && players[id].hp >= 50 && fabsf(players[id].x - meX) < 150 && fabsf(players[id].y - meY) < 150);
 					}
-				}
+				bool alone = fighters < 2;
 				int caution = std::max(hs.caution, worn.size() < 4 ? 4 : worn.size() < 7 || !worn.count(13) ? 2 : 0);	// (no equipment: see Worn)
 				int maxPrey = std::max(1, myLevel + (alone ? 0 : 2) - caution);	// white and below; a group takes yellow too
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
@@ -3735,7 +3754,14 @@ namespace
 							nearer++;
 					if (team && nearer)
 						nearer--;	// two are welcome
-					d = PreyCost(d, myLevel, m.level, nearer);
+					int helpers = 0;	// who would come to its help
+					for (std::map<int, Mobile>::iterator k = mobs.begin(); k != mobs.end(); ++k)
+						if (k->first != it->first && k->second.alive && !ConsGreen(myLevel, k->second.level) &&
+						    fabsf(k->second.x - m.x) < kHelpRange && fabsf(k->second.y - m.y) < kHelpRange && Kin(m.name, k->second.name))
+							helpers++;
+					if (helpers > HelpersAllowed(myLevel, fighters))
+						continue;
+					d = PreyCost(d, myLevel, m.level, nearer) + helpers * 200;
 					if (d < best && !dangerOnTheWay(m.x, m.y)) { best = d; target = it->first; }
 				}
 				if (target)
@@ -3839,7 +3865,7 @@ namespace
 					}
 					break;
 				}
-				if (state == Fight && !members.empty() && now - lastAssistCall > 10000)
+				if (state == Fight && !members.empty() && now - lastAssistCall > 10000 && (!member || attackers.count(target)))
 				{
 					gsay(member && !bornMember && attackers.count(target) ? "help" : "assist");	// (a member's call is for what hit it)
 					lastAssistCall = now;
@@ -3909,7 +3935,7 @@ namespace
 					sharedTarget = mobs[target].touched || mobs[target].hp < 100;
 					setState(Fight, "in reach");
 					waitSince = 0;
-					if (!members.empty())
+					if (!members.empty() && !member)
 					{
 						gsay("assist");
 						lastAssistCall = NowMs();

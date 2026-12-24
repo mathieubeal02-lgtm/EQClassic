@@ -206,6 +206,8 @@ int main()
 		d.Start(8, 100, 0, 0, 0, 32.5f, 20000);
 		EXPECT(!d.Walking(0, 0, 40000) && d.Past(8, 40000));	// it leads nowhere
 	}
+	EXPECT(Kin("an_orc_warrior", "an_orc_cleric") && Kin("a_kobold_hunter", "a_lesser_kobold") && !Kin("a_giant_rat", "a_large_rat") && !Kin("an_orc_warrior", "a_zombie"));
+	EXPECT(HelpersAllowed(9, 1) == 0 && HelpersAllowed(9, 2) == 0 && HelpersAllowed(9, 3) == 1 && HelpersAllowed(3, 1) == 1);
 	EXPECT(WorthInviting(9, "Botae", 1, 3, 8, "Botai", 50) && !WorthInviting(9, "Botai", 1, 3, 9, "Botae", 50) && WorthInviting(9, "Botai", 2, 3, 9, "Botae", 50));
 	EXPECT(!WorthInviting(9, "Botae", 3, 3, 9, "Botai", 50) && !WorthInviting(9, "Botae", 1, 3, 5, "Botai", 50) && !WorthInviting(9, "Botae", 1, 3, 9, "Botai", 900));
 	EXPECT(AttacksFirst(-0x300) && AttacksFirst(-0x200) && !AttacksFirst(-0x100) && !AttacksFirst(-1) && !AttacksFirst(0) && !AttacksFirst(0x500));

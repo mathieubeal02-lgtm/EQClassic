@@ -68,6 +68,26 @@ inline bool TeamPrey(int myLevel, int mobLevel)
 	return mobLevel >= myLevel - 1;
 }
 
+// Monsters that come to each other's help: the zone goes by faction, we by what the name says (two orcs, two kobolds;
+// rats and snakes never do). They come from 65 units (145 / sqrt(5), NpcAI.cpp), unless green to the one attacked.
+const float kHelpRange = 75;
+inline bool Kin(const std::string& a, const std::string& b)
+{
+	static const char* kPeoples[] = { "orc", "kobold", "froglok", "gnoll", "goblin", "lizard", "ervish", "madm", "bandit", "brigand", "pixie",
+	                                  "brownie", "aviak", "minotaur", "ghoul", "zombie", "skeleton", "mumm" };
+	for (size_t i = 0; i < sizeof(kPeoples) / sizeof(kPeoples[0]); i++)
+		if (a.find(kPeoples[i]) != std::string::npos && b.find(kPeoples[i]) != std::string::npos)
+			return true;
+	return false;
+}
+
+// How many helpers may stand by a prey: none for one or two of us, one for three or four, two for more. Three orc
+// warriors together killed three bots of level 11, who were above each of them.
+inline int HelpersAllowed(int myLevel, int fighters)
+{
+	return myLevel <= 5 ? 1 : (fighters - 1) / 2;
+}
+
 // On the road: the point to walk to so as to pass a hostile mob at (mx, my) at a distance, on the side we are already
 // on; false when the way from (x, y) to (gx, gy) does not come near it, or it is still far.
 inline bool PassRound(float x, float y, float gx, float gy, float mx, float my, float& tx, float& ty)
