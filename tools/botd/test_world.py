@@ -51,6 +51,21 @@ def main():
     check(w.step_for(bot).zone == 'innothule', 'ladder: two levels short, back to Innothule')
     bot.level = 40
     check(w.step_for(bot).zone == 'feerrott', 'ladder: past the last step, the last zone')
+    # several camps in one zone, and the bots without equipment
+    many = world.World(cfg, dry=True)
+    many.ladder = [world.Step(k, v) for k, v in (('innothule', '1-4 grobb'), ('innothule.frogs', '5-7 grobb Ootok 1,2,3'), ('sro', '8-10 innothule,grobb'))]
+    bot = many.bots[0]
+    bot.home, bot.level = None, 6
+    step = many.step_for(bot)
+    check((step.key, step.zone, step.camp) == ('innothule.frogs', 'innothule', '1,2,3'), 'ladder: a second camp in the same zone')
+    bot.home, bot.level = 'innothule.frogs', 4
+    check(many.step_for(bot).key == 'innothule.frogs', 'ladder: a level lost by dying, still at the same camp')
+    bot.worn = 2
+    check(many.step_for(bot).key == 'innothule', 'ladder: without its equipment, back to the first camp')
+    bot.home, bot.level, bot.strayed = 'sro', 8, 1
+    check(many.step_for(bot).key == 'sro', 'ladder: without its equipment but its corpse in another zone: back there')
+    bot.worn, bot.strayed = 9, 0
+    check(many.step_for(bot).key == 'sro' and many.step_for(bot).town == 'innothule,grobb', 'ladder: equipped, its own camp')
     # read_log: a bot that left during a trip to town is in town, with the level of its last zone-in
     with tempfile.TemporaryDirectory() as d:
         w.logs = d
@@ -64,6 +79,10 @@ def main():
                 f.write(text)
             w.read_log(bot)
             check(bot.zone == zone and bot.level == 6, 'read_log: %s (%s, level %d)' % (what, bot.zone, bot.level))
+        with open(os.path.join(d, 'Botaa.log'), 'a') as f:
+            f.write('t=4 bot=Botaa zone=innothule action=Worn count=9 camp=1,2,3\nt=5 bot=Botaa zone=innothule action=Worn count=2 camp=1,2,3\n')
+        w.read_log(bot)
+        check(bot.worn == 2, 'read_log: its equipment at the last zone-in')
     # send_home: the bots playing are asked to leave, and one that does not is made to
     with tempfile.TemporaryDirectory() as d:
         for name, on_term in (('polite', 'exit 0'), ('deaf', '')):

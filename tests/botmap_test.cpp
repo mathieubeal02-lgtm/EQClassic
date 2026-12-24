@@ -1,6 +1,7 @@
 // Unit tests for tools/eqbot/BotMap.h (the bot's ground, walls, paths and steering) on a small map
 // written here in the zone's .map format: a floor, and a pocket of three walls open away from the goal.
 #include "../tools/eqbot/BotMap.h"
+#include "../tools/eqbot/Prey.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -157,6 +158,11 @@ int main()
 		crossed = crossed || map.InLine(x, y);
 	}
 	EXPECT(BotMap::Dist(x, y, 110, 0) <= 1 && !crossed);
+
+	// Prey.h: green as the zone says it, a level worth a detour, green ones last
+	EXPECT(ConsGreen(6, 2) && !ConsGreen(6, 3) && ConsGreen(13, 7) && !ConsGreen(13, 8) && ConsGreen(50, 36) && !ConsGreen(50, 37));
+	EXPECT(PreyCost(100, 6, 5) < PreyCost(100, 6, 3) && PreyCost(100, 6, 3) < PreyCost(400, 6, 5));
+	EXPECT(PreyCost(1500, 6, 3) < PreyCost(10, 6, 1) && PreyCost(10, 6, 2) < PreyCost(50, 6, 1));
 
 	if (failures)
 		printf("%d failure(s)\n", failures);

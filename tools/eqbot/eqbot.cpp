@@ -49,6 +49,7 @@
 
 #include "EqSession.h"
 #include "BotMap.h"
+#include "Prey.h"
 
 using namespace EqBot;
 
@@ -1979,6 +1980,8 @@ namespace
 		long expGained;
 		bool campSet;	// the camp is where the first life began: the bot goes back there after a death
 		float campX, campY, campZ;
+		bool homeSet = false;
+		float homeX = 0, homeY = 0, homeZ = 0;	// where we are bound, when it is in the camp's zone
 		std::set<std::string> emptiedCorpses;	// our own corpses already looted
 		std::map<std::string, int> corpseItems;	// what each of our corpses holds: the one with our equipment first
 		std::string campZone;	// the zone of the camp: a bot that wakes up in another one stops there (world.py walks it back)
@@ -2287,7 +2290,11 @@ namespace
 			{
 				float b[3];
 				memcpy(&b[0], &pp[3832], 4); memcpy(&b[1], &pp[3852], 4); memcpy(&b[2], &pp[3872], 4);	// y, x, z
-				if (b[0] || b[1]) { hs.campX = b[1]; hs.campY = b[0]; hs.campZ = b[2]; }
+				if (b[0] || b[1])
+				{
+					hs.campX = hs.homeX = b[1]; hs.campY = hs.homeY = b[0]; hs.campZ = hs.homeZ = b[2];
+					hs.homeSet = true;
+				}
 			}
 			if (const char* camp = getenv("EQBOT_CAMP"))
 			{
@@ -2298,7 +2305,8 @@ namespace
 				if (n == 4) { hs.campX = x; hs.campY = y; hs.campZ = z; }
 			}
 		}
-		const float campX = hs.campX, campY = hs.campY, campZ = hs.campZ, campRadius = 800;
+		float campX = hs.campX, campY = hs.campY, campZ = hs.campZ;
+		const float campRadius = 800;
 		float roamX = campX, roamY = campY;
 		int myLevel = pp.size() > 60 ? pp[60] : 1;
 		int myHp = 100, myMaxHp = 0;	// percent; unknown until the zone sends our HP
@@ -2389,6 +2397,14 @@ namespace
 		Gear gear;
 		int stowedTo = 0;
 		int equipped = EquipFromPacks(z, charname, st.zone, st.inventory, myClass, myRace, st.myId, worn, gear, stowedTo);
+		// without its equipment (on a corpse out of reach) a bot loses to anything near its level: it hunts small prey
+		// where it is bound, near the guards, not at a camp of its level (world.py reads the count too)
+		if (worn.size() < 4 && hs.homeSet && (campX != hs.homeX || campY != hs.homeY))
+		{
+			campX = hs.homeX; campY = hs.homeY; campZ = hs.homeZ;
+			roamX = campX; roamY = campY;
+		}
+		BotLog(charname, st.zone, "action=Worn count=%d camp=%.0f,%.0f,%.0f", (int)worn.size(), campX, campY, campZ);
 		// food and drink in the inventory (item type 14 / 15): slot -> what is left of the stack. The real
 		// client eats and drinks by itself when it gets hungry; famished, a player regenerates nothing
 		std::map<int, int> food, drink;
@@ -3444,8 +3460,7 @@ namespace
 						break;
 					}
 				}
-				// without its equipment (on a corpse out of reach) a bot loses to anything near its level
-				int caution = std::max(hs.caution, worn.size() < 4 ? 4 : 0);
+				int caution = std::max(hs.caution, worn.size() < 4 ? 4 : 0);	// (no equipment: see Worn)
 				int maxPrey = std::max(1, myLevel + (members.empty() ? 0 : 2) - caution);	// white and below; a group takes yellow too
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
@@ -3461,6 +3476,7 @@ namespace
 					float d = sqrtf((m.x - meX) * (m.x - meX) + (m.y - meY) * (m.y - meY)) + fromCamp;
 					if (walker.solid)
 						d += fabsf(m.z - meZ) * 4;	// another floor: far by foot
+					d = PreyCost(d, myLevel, m.level);
 					if (d < best) { best = d; target = it->first; }
 				}
 				if (target)
@@ -3934,11 +3950,9 @@ namespace
 	int TravelLegs(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname,
 	               EqSession*& z, ZoneState& st, const std::vector<std::string>& legs, const std::vector<ZoneLine>& lines);
 
-	int Travel(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname,
-	           const std::string& route, const std::string& linesFile)
+	// "innothule,grobb": the zones to cross, one by one
+	std::vector<std::string> Legs(const std::string& route)
 	{
-		std::vector<ZoneLine> lines = LoadZoneLines(linesFile);
-		if (lines.empty()) { Step(false, "zone lines", "none in " + linesFile); return 1; }
 		std::vector<std::string> legs;
 		for (size_t a = 0, b; a < route.size(); a = b + 1)
 		{
@@ -3946,6 +3960,15 @@ namespace
 			if (b == std::string::npos) b = route.size();
 			if (b > a) legs.push_back(route.substr(a, b - a));
 		}
+		return legs;
+	}
+
+	int Travel(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname,
+	           const std::string& route, const std::string& linesFile)
+	{
+		std::vector<ZoneLine> lines = LoadZoneLines(linesFile);
+		if (lines.empty()) { Step(false, "zone lines", "none in " + linesFile); return 1; }
+		std::vector<std::string> legs = Legs(route);
 		HearTerm();
 		EqSession* z = new EqSession();
 		ZoneState st;
@@ -4148,8 +4171,11 @@ namespace
 		}
 		if (!in) { BotLog(charname, "-", "action=Town result=login_failed"); delete z; return false; }
 		std::string home = st.zone;
-		std::vector<std::string> there(1, town), back(1, home);
-		if (lines.empty() || TravelLegs(host, user, pass, charname, z, st, there, lines) != 1)
+		std::vector<std::string> there = Legs(town), back;	// the town, or the way there when it is not next door
+		for (size_t i = there.size(); i-- > 1;)
+			back.push_back(there[i - 1]);
+		back.push_back(home);
+		if (lines.empty() || TravelLegs(host, user, pass, charname, z, st, there, lines) != (int)there.size())
 		{
 			BotLog(charname, st.zone, "action=Town result=not_reached town=%s", town.c_str());
 			z->Disconnect();
@@ -4380,7 +4406,7 @@ namespace
 			if (attempt) { delete z; z = new EqSession(); st = ZoneState(); }
 			in = EnterZone(host, user, pass, charname, *z, st);
 		}
-		bool ok = in && TravelLegs(host, user, pass, charname, z, st, back, lines) == 1;
+		bool ok = in && TravelLegs(host, user, pass, charname, z, st, back, lines) == (int)back.size();
 		BotLog(charname, st.zone, "action=TownBack result=%s zone=%s", ok ? "ok" : g_leave ? "leaving" : "failed", st.zone.empty() ? town.c_str() : st.zone.c_str());
 		if (in) z->Disconnect();
 		delete z;
