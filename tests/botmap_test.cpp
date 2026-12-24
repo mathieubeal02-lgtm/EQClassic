@@ -3,6 +3,7 @@
 #include "../tools/eqbot/BotMap.h"
 #include "../tools/eqbot/Prey.h"
 #include "../tools/eqbot/Shopping.h"
+#include "../tools/eqbot/Spells.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -211,6 +212,27 @@ int main()
 	EXPECT(WorthInviting(9, "Botae", 1, 3, 8, "Botai", 50) && !WorthInviting(9, "Botai", 1, 3, 9, "Botae", 50) && WorthInviting(9, "Botai", 2, 3, 9, "Botae", 50));
 	EXPECT(!WorthInviting(9, "Botae", 3, 3, 9, "Botai", 50) && !WorthInviting(9, "Botae", 1, 3, 5, "Botai", 50) && !WorthInviting(9, "Botae", 1, 3, 9, "Botai", 900));
 	EXPECT(AttacksFirst(-0x300) && AttacksFirst(-0x200) && !AttacksFirst(-0x100) && !AttacksFirst(-1) && !AttacksFirst(0) && !AttacksFirst(0x500));
+
+	// Spells.h: a shaman of level 8 wants what it lacks of its level, holds the best of each line, and keeps mana to heal
+	{
+		std::set<int> pages;
+		pages.insert(200);
+		EXPECT(WantsScroll(10, 8, pages, 275) && !WantsScroll(10, 4, pages, 275) && !WantsScroll(10, 8, pages, 17) && !WantsScroll(10, 8, pages, 200) && !WantsScroll(10, 8, pages, 341));
+		EXPECT(WantsSpells(10, 1, pages) && !WantsSpells(2, 8, pages) && !WantsSpells(1, 8, pages));
+		pages.insert(275); pages.insert(274); pages.insert(40); pages.insert(266);
+		EXPECT(!WantsSpells(10, 8, pages) && WantsSpells(10, 9, pages));
+		pages.insert(17); pages.insert(283);
+		EXPECT(BestSpell(10, 8, pages, kLineHeal)->id == 200 && BestSpell(10, 9, pages, kLineHeal)->id == 17);
+		EXPECT(BestSpell(10, 13, pages, kLineArmor)->id == 274 && BestSpell(10, 14, pages, kLineArmor)->id == 283 && !WantsScroll(10, 14, pages, 274));
+		EXPECT(SpellsToHold(10, 8, pages).size() == 5 && SpellsToHold(10, 8, pages)[0]->id == 200 && SpellsToHold(1, 8, pages).empty());
+		const BotSpell *rift = FindSpell(10, 275), *light = FindSpell(10, 17);
+		EXPECT(NukeNow(*rift, light, 65, 80, false) && !NukeNow(*rift, light, 64, 80, false) && !NukeNow(*rift, light, 200, 80, true) && !NukeNow(*rift, light, 200, 10, false));
+		unsigned char scroll[292] = { 0 };
+		scroll[194] = 20; scroll[220] = 275 & 0xff; scroll[221] = 275 >> 8;
+		EXPECT(ScrollSpell(scroll, 292) == 275 && ScrollSpell(scroll, 220) == 0);
+		scroll[194] = 3;
+		EXPECT(ScrollSpell(scroll, 292) == 0);
+	}
 
 	// a better weapon: a quarter better, within half of the purse
 	{
