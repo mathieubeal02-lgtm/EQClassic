@@ -11,8 +11,10 @@ inline bool ConsGreen(int myLevel, int mobLevel)
 
 // The bot takes the prey with the lowest cost: the distance, and a detour for what teaches more. Experience goes with
 // the square of the level: one level more is worth 60 units of walk; a green one is taken when nothing else is around.
-inline float PreyCost(float distance, int myLevel, int mobLevel)
+// Another player nearer to it will probably have it: each one makes it 200 units farther.
+inline float PreyCost(float distance, int myLevel, int mobLevel, int nearerPlayers = 0)
 {
+	distance += nearerPlayers * 200.0f;
 	if (ConsGreen(myLevel, mobLevel))
 		return distance + 2000;
 	int below = myLevel - mobLevel;

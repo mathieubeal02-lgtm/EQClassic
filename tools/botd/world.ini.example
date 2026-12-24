@@ -20,11 +20,11 @@ curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.
 # The merchants: separated by commas; the first for food, the others for the weapons and armor it lacks.
 # The camp: what the bot hunts around; without it, where it is bound. The first step has none: it is where the bots
 # that lost their equipment go back to)
-# A mob 4 levels below a bot of level 1 to 12 teaches it nothing: around the line to Grobb nearly all are level 1 to 3.
-# Trolls: the beginners' end of Innothule, its frogloks (levels 3 to 5), then the snakes and orcs of South Ro. Not
-# Innothule's kobold hunters (level 7): they come in numbers, bots of levels 8 and 9 lost more there than they gained.
+# A mob 4 levels below a bot of level 1 to 12 teaches it nothing: most of what lives in the south of Innothule is
+# level 1 to 3, but there is enough of level 5 and 8 for ten levels, next to Grobb and to where the bots come back.
+# Trolls keep out of its north: three patrols of troll hunters (levels 9 to 15) walk through the frogloks' camp all day,
+# and the kobold hunters come in numbers (an hour there: 3 deaths per bot-hour, the corpse 2,600 units away).
+# South Ro from level 11 has not been tried: at level 9, the road to it (through the kobolds) killed three times in four.
 [ladder]
-innothule = 1-4 grobb Ootok,Barsk,Jarlok
-innothule.frogs = 5-8 grobb Ootok,Barsk,Jarlok -299,186,-36
-sro = 9-11 innothule,grobb Ootok,Barsk,Jarlok 1395,-1263,-22
-sro.dunes = 12-14 innothule,grobb Ootok,Barsk,Jarlok 1349,-445,-12
+innothule = 1-10 grobb Ootok,Barsk,Jarlok
+sro = 11-14 innothule,grobb Ootok,Barsk,Jarlok 1395,-1263,-22

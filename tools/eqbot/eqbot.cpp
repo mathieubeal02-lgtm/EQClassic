@@ -2826,6 +2826,9 @@ namespace
 							mobs[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
 							skip.erase(si.id);
 							faction.erase(si.id);
+							attackers.erase(si.id);	// the zone gives a dead one's id to the next spawn
+							fledFrom.erase(si.id);
+							beatenBy.erase(si.id);
 						}
 					}
 					else if (p->opcode == (int16)0xb220 && p->size >= 12)	// SpawnHPUpdate: id, cur, max
@@ -3138,6 +3141,11 @@ namespace
 							mobs[to].touched = true;
 						if (to == target && from != st.myId && players.count(from))
 							sharedTarget = true;	// another player hit it: the experience may go to them
+						if (to == st.myId && from && from != st.myId && !mobs.count(from) && !players.count(from))
+						{
+							Anomaly(charname, st.zone, "unknown_attacker", "id=%d damage=%d", from, dmg);
+							mobs[from] = Mobile{ "unknown", myLevel, meX, meY, meZ, 100, true };	// next to us: fight back
+						}
 						if (to == st.myId && from != st.myId && mobs.count(from))
 						{
 							hs.hitsTaken++;
@@ -3492,7 +3500,14 @@ namespace
 					float d = sqrtf((m.x - meX) * (m.x - meX) + (m.y - meY) * (m.y - meY)) + fromCamp;
 					if (walker.solid)
 						d += fabsf(m.z - meZ) * 4;	// another floor: far by foot
-					d = PreyCost(d, myLevel, m.level);
+					// who is nearer has it: bots of one camp all went for the same rat, up to sixteen of them
+					int nearer = 0;
+					float mine = sqrtf((m.x - meX) * (m.x - meX) + (m.y - meY) * (m.y - meY));
+					for (std::map<int, Mobile>::iterator pl = players.begin(); pl != players.end(); ++pl)
+						if (pl->first != st.myId && pl->second.alive && !members.count(pl->second.name) &&
+							sqrtf((m.x - pl->second.x) * (m.x - pl->second.x) + (m.y - pl->second.y) * (m.y - pl->second.y)) < mine)
+							nearer++;
+					d = PreyCost(d, myLevel, m.level, nearer);
 					if (d < best) { best = d; target = it->first; }
 				}
 				if (target)
@@ -3556,6 +3571,12 @@ namespace
 			{
 				if (!mobs.count(target) || !mobs[target].alive) { attack(false); setState(Seek, "prey gone"); break; }
 				Mobile& m = mobs[target];
+				if (state == Approach && !member && members.empty() && m.hp < 100 && !attackers.count(target))
+				{
+					setState(Seek, "someone else is on it");
+					target = 0;
+					break;
+				}
 				if (state == Approach && now - stateSince > 60000)
 				{
 					Anomaly(charname, st.zone, "unreachable", "target=%s(%d) at=%.0f,%.0f me=%.0f,%.0f", m.name.c_str(), target, m.x, m.y, meX, meY);
@@ -3661,7 +3682,10 @@ namespace
 					z.Send(0x4f20, &corpse, sizeof(corpse));	// OP_EndLootRequest
 					hs.loots++;
 					hs.items += lootedItems;
-					mobs.erase(target);
+					// (another looter emptied the corpse, and what spawned since may have its id: forgotten, it killed a
+					// bot that did not see who was hitting it)
+					if (mobs.count(target) && !mobs[target].alive)
+						mobs.erase(target);
 					setState(Rest, lootedItems ? "looted" : "nothing to loot");
 					if (!members.empty()) gsay("sit");
 					target = 0;	// its id comes back with the next spawn: that one is not our prey
@@ -4056,7 +4080,13 @@ namespace
 						myId = b[8] | (b[9] << 8);
 					else if (p->opcode == kDeath && p->size >= 8 && myId && (b[0] | (b[1] << 8)) == myId)
 					{
-						BotLog(charname, st.zone, "action=Killed on_the_road=1 to=%s at=%.0f,%.0f", to.c_str(), meX, meY);
+						int killer = b[4] | (b[5] << 8);
+						std::string by = "?";
+						std::vector<SpawnInfo> there = DecodeSpawns(st.spawnPackets);
+						for (size_t k = 0; k < there.size(); k++)
+							if (there[k].id == killer)
+								by = there[k].name;
+						BotLog(charname, st.zone, "action=Killed on_the_road=1 to=%s at=%.0f,%.0f by=%s(%d)", to.c_str(), meX, meY, by.c_str(), killer);
 						killed = true;
 					}
 					else if (p->opcode == (int16)0x4d21 && p->size >= 44)	// TeleportPC: the zone sends us elsewhere

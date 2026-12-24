@@ -164,6 +164,8 @@ int main()
 	EXPECT(ConsGreen(6, 2) && !ConsGreen(6, 3) && ConsGreen(13, 7) && !ConsGreen(13, 8) && ConsGreen(50, 36) && !ConsGreen(50, 37));
 	EXPECT(PreyCost(100, 6, 5) < PreyCost(100, 6, 3) && PreyCost(100, 6, 3) < PreyCost(400, 6, 5));
 	EXPECT(PreyCost(1500, 6, 3) < PreyCost(10, 6, 1) && PreyCost(10, 6, 2) < PreyCost(50, 6, 1));
+	// a rat at our feet that three players are nearer to is theirs; still ours when there is nothing else
+	EXPECT(PreyCost(300, 6, 5) < PreyCost(20, 6, 5, 3) && PreyCost(20, 6, 5, 3) < PreyCost(20, 6, 1));
 
 	// Shopping.h: the weapon first, within the purse, then armor; nothing for a slot that is taken or an empty purse
 	{
