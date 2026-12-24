@@ -189,6 +189,7 @@ class World:
             return
         # its camp: a point of the ladder, or where the bot is bound. Awake in another zone, it stops (code 3)
         env = dict(os.environ, EQBOT_LFG='1', EQBOT_CAMP=step.zone + (':' + step.camp if step.camp else ''))
+        env['EQBOT_CORPSES'] = os.path.join(self.logs, bot.name + '.corpses')	# what its corpses hold, kept between sessions
         env.pop('EQBOT_PARTY', None)
         if step.party > 1:
             env['EQBOT_PARTY'] = str(step.party)

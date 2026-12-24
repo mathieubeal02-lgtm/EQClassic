@@ -2006,6 +2006,34 @@ namespace
 		              wantTown(false), lastTown(0), townTrips(0), helpX(0), helpY(0) {}
 	};
 
+	// Where our corpses lie and what they hold, from one session to the next (EQBOT_CORPSES: a file, a line for each death or
+	// corpse emptied: zone, x, y, things on it). A bot that died naked left empty corpses beside the one with its equipment,
+	// and at the next login went for any of them.
+	void NoteCorpse(const std::string& zone, float x, float y, int holds)
+	{
+		FILE* f = getenv("EQBOT_CORPSES") ? fopen(getenv("EQBOT_CORPSES"), "a") : 0;
+		if (!f) return;
+		fprintf(f, "%s %.0f %.0f %d\n", zone.c_str(), x, y, holds);
+		fclose(f);
+	}
+
+	// What the corpse at that place holds: the last note within a few steps of it (we may have moved since our last
+	// position), -1 when there is none.
+	int CorpseHolds(const std::string& zone, float x, float y)
+	{
+		FILE* f = getenv("EQBOT_CORPSES") ? fopen(getenv("EQBOT_CORPSES"), "r") : 0;
+		int holds = -1;
+		if (!f) return holds;
+		char z[64];
+		float nx, ny;
+		int n;
+		while (fscanf(f, "%63s %f %f %d", z, &nx, &ny, &n) == 4)
+			if (zone == z && fabsf(nx - x) < 12 && fabsf(ny - y) < 12)
+				holds = n;
+		fclose(f);
+		return holds;
+	}
+
 	// Items of the bulk inventory sent at zone-in: slot -> Item_Struct bytes.
 	std::map<int, std::vector<unsigned char> > InventoryItems(const std::vector<unsigned char>& packet)
 	{
@@ -2412,8 +2440,15 @@ namespace
 				mobs[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
 			else if (si.name.compare(0, charname.size() + 2, charname + "'s") == 0 && !hs.emptiedCorpses.count(si.name))
 			{
+				int holds = CorpseHolds(st.zone, si.x, si.y);
+				BotLog(charname, "-", "action=SeeCorpse name=%s at=%.0f,%.0f holds=%d", si.name.c_str(), si.x, si.y, holds);
+				if (!holds)
+				{
+					hs.emptiedCorpses.insert(si.name);
+					continue;
+				}
+				if (holds > 0) hs.corpseItems[si.name] = holds;
 				myCorpses[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
-				BotLog(charname, "-", "action=SeeCorpse name=%s size=%g npc=%d", si.name.c_str(), si.size, si.npc);
 			}
 			else
 				addPlayer(si);
@@ -2864,6 +2899,9 @@ namespace
 		};
 		// someone is on us: fight back, whatever we were doing (but running away)
 		auto attackedBy = [&](int from) {
+			// naked, a few seconds from our corpse: no blow would help, our equipment will
+			if (state == Recover && worn.size() < 7 && myCorpses.count(target) && fabsf(myCorpses[target].x - meX) < 400 && fabsf(myCorpses[target].y - meY) < 400)
+				return;
 			// (resting, what we ran from is still our target: it caught up)
 			if ((from != target || state == Rest) && state != Fight && state != Flee && state != Dead)
 			{
@@ -3358,6 +3396,7 @@ namespace
 								// the zone names our corpse after the spawn id we had
 								char mine[96];
 								snprintf(mine, sizeof(mine), "%s's corpse%d", charname.c_str(), st.myId);
+								NoteCorpse(st.zone, meX, meY, carried);
 								if (carried) hs.corpseItems[mine] = carried;
 								else hs.emptiedCorpses.insert(mine);	// nothing on it: not worth the walk
 							}
@@ -4120,6 +4159,7 @@ namespace
 							hs.corpseDrink.clear();
 						}
 						hs.recovered++;
+						NoteCorpse(st.zone, c.x, c.y, 0);
 						hs.emptiedCorpses.insert(c.name);
 						recovering.clear();
 						myCorpses.erase(target);
