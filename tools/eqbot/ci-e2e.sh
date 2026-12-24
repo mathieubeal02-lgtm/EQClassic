@@ -9,6 +9,7 @@
 # imports the dump and sql/patches, creates a login account, starts login, world and one dynamic
 # zone, then: eqbot login, create, play, and play again (the second session is refused with
 # "Error 1018: active character" when the zone fails to log the first one out).
+# Then MariaDB restarts under the servers, and what follows checks they load and save characters again.
 # Last, a step and a dropped link: the next session must start where the last one ended.
 set -euo pipefail
 
@@ -108,8 +109,15 @@ sleep 5
 db eqclassic -e "UPDATE character_ SET profile = INSERT(INSERT(INSERT(INSERT(profile, 2845, 20, RPAD('grobb', 20, '\\0')),
                  3833, 4, UNHEX('00006643')), 3853, 4, UNHEX('0000F8C1')), 3873, 4, UNHEX('00008040')) WHERE name = '$CHAR';"
 EQBOT_HAIL=- EQBOT_DEATH=1 "$EQBOT" test 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
-echo "-- back at the bind point after leaving dead; then the position kept when the link drops without camping"
+echo "-- the database restarts under the running servers (a package update does it): they must reconnect by themselves"
 sleep 5
+docker restart "$DB_CONTAINER" >/dev/null
+for _ in $(seq 30); do
+  db -e "SELECT 1" >/dev/null 2>&1 && break
+  sleep 1
+done
+sleep 12	# World and Zone ping the database every 10 s
+echo "-- back at the bind point after leaving dead; then the position kept when the link drops without camping"
 EQBOT_MOVE=30 "$EQBOT" play 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR" | tee logs/eqbot-move.log
 woke=$(sed -n 's/.*position *\([^,]*,[^,]*\),.*/\1/p' logs/eqbot-move.log | head -1)
 if [ "$woke" != "-31,230" ]; then

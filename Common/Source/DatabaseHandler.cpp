@@ -16,7 +16,11 @@ namespace EQC
 		DatabaseHandler::DatabaseHandler()
 		{
 			// init mysql
-			mysql_init(&mysql);		
+			mysql_init(&mysql);
+			// Without this option the library never reconnects, not even in mysql_ping(): after a restart of the database
+			// (a package update) every query failed with "MySQL server has gone away" until the servers were restarted.
+			my_bool reconnect = 1;
+			mysql_options(&mysql, MYSQL_OPT_RECONNECT, &reconnect);
 		}
 
 		DatabaseHandler::~DatabaseHandler()
