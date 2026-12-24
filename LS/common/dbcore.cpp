@@ -71,7 +71,9 @@ bool DBcore::RunQuery(const char* query, int32 querylen, char* errbuf, MYSQL_RES
 	cout << "QUERY: " << tmp << endl;
 #endif
 	if (mysql_real_query(&mysql, query, querylen)) {
-		if (mysql_errno(&mysql) == CR_SERVER_GONE_ERROR)
+		// Both: the retry opens the connection again. With CR_SERVER_LOST left out it was sent on the dead one, and the
+		// first login after a restart of the database was refused ("Incorrect username or password").
+		if (mysql_errno(&mysql) == CR_SERVER_GONE_ERROR || mysql_errno(&mysql) == CR_SERVER_LOST)
 			pStatus = Error;
 		if (mysql_errno(&mysql) == CR_SERVER_LOST || mysql_errno(&mysql) == CR_SERVER_GONE_ERROR) {
 			if (retry) {
