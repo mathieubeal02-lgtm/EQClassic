@@ -7,7 +7,8 @@
 #         there; then world.py (again if it dies), chatd (chat) and watchdog.py (crashes and hangs of the zones).
 # stop:   the bots log out, everything ends: two minutes at most. To do before the servers are restarted.
 # Settings: world.ini and bots.ini next to this script (made from the examples at install).
-# Logs: logs/world/ ; those of the bots are cut to their last 2 MB when they pass 8.
+# Logs: logs/world/ ; those of the bots are cut to their last 2 MB when they pass 8. The servers' own logs
+# (EQC_SERVER_LOGS, default ~/eqc-server/logs: 13 MB an hour with 13 bots) too: past 20 MB, the last 2 go to .old.
 cd "$(dirname "$(realpath "$0")")"
 LOGS=$PWD/logs/world
 PIDFILE=$LOGS/population.pid
@@ -16,6 +17,7 @@ DB="mysql --skip-ssl -u${EQC_DB_USER:-eqc} -p${EQC_DB_PASS:-eqc} ${EQC_DB_NAME:-
 export EQBOT_MAPS=${EQBOT_MAPS:-$HOME/eqc-server/Maps/Maps}
 export EQBOT_ZONELINES=$PWD/paths/zonelines.tsv
 export BOTD_LOGS=$LOGS
+SERVER_LOGS=${EQC_SERVER_LOGS:-$HOME/eqc-server/logs}
 
 running() { [ -s "$PIDFILE" ] && tr '\0' ' ' 2>/dev/null < "/proc/$(cat "$PIDFILE")/cmdline" | grep -q 'population[.]sh run'; }
 ini() { sed -n "s/^$1 *= *//p" "$INI" | head -1; }
@@ -49,6 +51,10 @@ trim() {
     tail -c 2000000 "$f" > "$f.old"
     awk '/action=EnterZone/{s=$0} /action=Zoned from/{s=s"\n"$0} END{if(s)print s}' "$f.old" > "$LOGS/last"	# where the bot is: world.py reads it at its start
     cat "$LOGS/last" > "$f"	# (the writers append)
+  done
+  for f in "$SERVER_LOGS"/eqc_*.log; do	# (not zone0.log and the like: opened by the shell, they are not in append mode)
+    [ "$(stat -c %s "$f" 2>/dev/null || echo 0)" -gt 20000000 ] || continue
+    tail -c 2000000 "$f" > "$f.old" && : > "$f"
   done
 }
 
