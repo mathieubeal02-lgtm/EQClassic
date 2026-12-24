@@ -23,10 +23,11 @@ curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.
 # A mob 4 levels below a bot of level 1 to 12 teaches it nothing: most of what lives in the south of Innothule is
 # level 1 to 3, but there is enough of level 5 and 8 for eight levels, next to Grobb and to where the bots come back.
 # At level 9 the kobold hunters (level 7) of its north are the next prey, for groups: alone, two level 9 bots died there
-# 9 times in an hour.
+# 14 times in an hour of play and lost experience; three together gain 38,000 an hour each and die once in two hours.
+# Up to level 12 its alligators, zombies and moccasins (8 and 9) still teach something.
 # Not the frogloks' camp between the two: three patrols of troll hunters (levels 9 to 15) walk through it all day.
-# South Ro from level 11 has not been tried: at level 9, the road to it (through the kobolds) killed three times in four.
+# Not South Ro yet: the road is safe, but three bots of level 11, with the weapon and the one small heal of level 8, died
+# in minutes, by the orcs (1395,-1263) as by the snakes (601,-998). They need the spells of their level first.
 [ladder]
 innothule = 1-8 grobb Ootok,Barsk,Jarlok
-innothule.kobolds = 9-10 grobb Ootok,Barsk,Jarlok 214,1556,-25 3
-sro = 11-14 innothule,grobb Ootok,Barsk,Jarlok 1395,-1263,-22
+innothule.kobolds = 9-12 grobb Ootok,Barsk,Jarlok 214,1556,-25 3
