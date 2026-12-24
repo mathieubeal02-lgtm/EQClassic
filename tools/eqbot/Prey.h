@@ -2,6 +2,42 @@
 #ifndef EQBOT_PREY_H
 #define EQBOT_PREY_H
 
+#include <cmath>
+
+// A mob red to us that scowls at us attacks from 68 units (145 / sqrt(4.5), AddHateToCloseMobs in Zone/Source/NpcAI.cpp)
+// and looks round every 1.25 s: a bot stays this far from it, and does not pass closer on its way.
+const float kKeepAway = 100;
+const float kPassBy = 85;
+
+// How close the walk from a to b passes to p.
+inline float DistToWalk(float px, float py, float ax, float ay, float bx, float by)
+{
+	float dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+	float t = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	return sqrtf((ax + t * dx - px) * (ax + t * dx - px) + (ay + t * dy - py) * (ay + t * dy - py));
+}
+
+// A named has a capital; a_rat, an_orc, but also giant_water_moccasin and orc_pawn, are of the common kind. (Bots left the
+// giant moccasins alone: after a few hours these held every spawn point where their prey should have come back.)
+inline bool CommonName(const char* name)
+{
+	return name[0] >= 'a' && name[0] <= 'z';
+}
+
+// Is that mob one to keep away from? Three levels above us; a named from one level above.
+inline bool TooStrong(int myLevel, int mobLevel, bool named)
+{
+	return mobLevel >= myLevel + (named ? 1 : 3);
+}
+
+// Does an NPC that considers us so attack first? Only when threatening (-0x200) or scowling (-0x300): the values of the
+// zone's answer (ProcessOP_Consider), 0 being indifferent, -1 apprehensive, -0x100 dubious.
+inline bool AttacksFirst(int faction)
+{
+	return faction <= -0x200;
+}
+
 // Does a mob of that level con green, that is, give no experience? As the zone's GetLevelCon (Zone/Source/NpcAI.cpp).
 inline bool ConsGreen(int myLevel, int mobLevel)
 {
@@ -19,6 +55,21 @@ inline float PreyCost(float distance, int myLevel, int mobLevel, int nearerPlaye
 		return distance + 2000;
 	int below = myLevel - mobLevel;
 	return distance + (below > 0 ? below * 60.0f : 0);
+}
+
+// Is it a fight for two or three? What is of our level or one below: a level 8 bot alone loses one in two to a level 7
+// kobold. Others help then, instead of leaving it to who came first; never with a real player's prey.
+const int kFighters = 3;
+inline bool TeamPrey(int myLevel, int mobLevel)
+{
+	return mobLevel >= myLevel - 1;
+}
+
+// The highest level a bot takes on alone. From level 6, two below: at level 8 it lost both its fights with level 8 giant
+// moccasins and most of those with level 7 kobolds; at level 9 it wins against the kobolds.
+inline int SoloMax(int myLevel)
+{
+	return myLevel <= 5 ? myLevel : myLevel - 2;
 }
 
 #endif

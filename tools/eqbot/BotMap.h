@@ -361,7 +361,7 @@ public:
 		}
 		s = std::min(s, BotMap::Dist(x, y, tx, ty));	// never past the goal
 		// a path made for somewhere else (the target moved on): dropped
-		if (!path.empty() && (fabsf(path.back().first - tx) > 20 || fabsf(path.back().second - ty) > 20))
+		if (!path.empty() && (fabsf(forX - tx) > (leg ? 200 : 20) || fabsf(forY - ty) > (leg ? 200 : 20)))
 			path.clear();
 		// the next point of the path, walked right onto: the way on from it is clear from there, not from a
 		// step aside (passing a step short of the points walked into the corners they go round)
@@ -371,7 +371,13 @@ public:
 			legX = path[at].first; legY = path[at].second;
 			at++;
 		}
-		if (!path.empty() && at + 1 < path.size())
+		// the end of a leg: the next one
+		if (!path.empty() && leg && at + 1 >= path.size() && BotMap::Dist(x, y, path[at].first, path[at].second) < 0.5f)
+		{
+			path.clear();
+			Search(map, x, y, feet, tx, ty, now, r);
+		}
+		if (!path.empty() && (leg || at + 1 < path.size()))
 		{
 			ax = path[at].first; ay = path[at].second;
 			s = std::min(s, BotMap::Dist(x, y, ax, ay));
@@ -453,6 +459,8 @@ public:
 private:
 	std::vector<std::pair<float, float> > path;
 	float legX = 0, legY = 0;	// where the leg to path[at] starts
+	float forX = 0, forY = 0;	// the goal the path is for
+	bool leg = false;	// it leads only some of the way there
 
 	// Still on the straight line of the path's current leg (nothing pushed us off)?
 	bool OnLeg(float x, float y) const
@@ -478,13 +486,38 @@ private:
 		searchedAt = now;
 		searchAfter = now + 3000;	// at most one search every 3 s: each costs up to ~70 ms (~200 far away)
 		float d = BotMap::Dist(x, y, tx, ty);
-		if (!paths || d > 3000)
+		if (!paths)
 			return false;
 		clock_t c0 = clock();
+		// too far for one search: a leg of the way, straight towards the goal or some way aside (a bot back from Grobb,
+		// its camp 4300 units north, walked into the side of the zone line's tunnel until its session ended)
+		if (d > kFar && !map.Covered())
+		{
+			static const int kAside[] = { 0, 30, -30, 60, -60 };
+			path.clear();
+			for (int k = 0; k < 5 && path.empty(); k++)
+			{
+				float a = atan2f(ty - y, tx - x) + kAside[k] * 3.14159265f / 180;
+				path = map.Path(x, y, feet, x + cosf(a) * kLeg, y + sinf(a) * kLeg, BotMap::kNoGround, kStepUp, kEye, 12000, BotMap::kGrid);
+			}
+			return Found(x, y, tx, ty, now, c0, r, true);
+		}
+		if (d > 3000)
+			return false;
 		// A* heads for the goal: across open ground a far one costs little more, a maze much more
 		path = map.Covered() ? map.Path(x, y, feet, tx, ty, goalFeet, kStepUp, kEye, 30000, BotMap::kFineGrid)
 			: map.Path(x, y, feet, tx, ty, goalFeet, kStepUp, kEye, d > 600 ? 25000 : 8000, BotMap::kGrid);
+		return Found(x, y, tx, ty, now, c0, r);
+	}
+
+	static const int kFar = 1500, kLeg = 600;
+
+	// A search is over: its path is ours, or that place is left alone for a while.
+	bool Found(float x, float y, float tx, float ty, long now, clock_t c0, Step& r, bool partly = false)
+	{
 		at = 0;
+		forX = tx; forY = ty;
+		leg = partly;
 		legX = x; legY = y;
 		r.ms = (long)((clock() - c0) * 1000 / CLOCKS_PER_SEC);
 		r.points = (int)path.size();
