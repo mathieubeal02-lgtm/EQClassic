@@ -113,11 +113,28 @@ jobs:
         with:
           submodules: true
 
+      # The runner's Ubuntu mirror sometimes serves libwine (105 MB, twice) at less than 100 KB/s, which used up the
+      # job's 30 minutes. The packages are kept from one run to the next, and a slow download is cut and resumed.
+      - uses: actions/cache@v4
+        with:
+          path: ~/debs
+          key: wine-debs-ubuntu-24.04-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: wine-debs-ubuntu-24.04-
+
       - name: Install Wine and build tools
         run: |
+          mkdir -p ~/debs/partial
           sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends wine wine32:i386 wine64 libssl-dev zlib1g-dev
+          APT="apt-get -o Dir::Cache::archives=$HOME/debs -o APT::Keep-Downloaded-Packages=true -o Acquire::Retries=3 -o Acquire::http::Timeout=20"
+          PACKAGES="wine wine32:i386 wine64 libssl-dev zlib1g-dev"
+          for i in 1 2 3; do sudo timeout 120 $APT update && break; done
+          for i in 1 2 3 4 5; do
+            sudo timeout 180 $APT install -y --no-install-recommends --download-only $PACKAGES && break
+            echo "::warning::download of the Wine packages cut after 3 minutes or failed (try $i)"
+          done
+          sudo $APT install -y --no-install-recommends $PACKAGES
+          sudo rm -rf ~/debs/partial ~/debs/lock
+          sudo chown -R "$USER" ~/debs && du -sh ~/debs
 
       - name: Build eqbot
         run: |
