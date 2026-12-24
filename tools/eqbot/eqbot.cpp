@@ -50,6 +50,7 @@
 #include "EqSession.h"
 #include "BotMap.h"
 #include "Prey.h"
+#include "Shopping.h"
 
 using namespace EqBot;
 
@@ -1980,6 +1981,7 @@ namespace
 		long expGained;
 		bool campSet;	// the camp is where the first life began: the bot goes back there after a death
 		float campX, campY, campZ;
+		int itemsAtTown = 0;	// `items` at the last trip to town
 		bool homeSet = false;
 		float homeX = 0, homeY = 0, homeZ = 0;	// where we are bound, when it is in the camp's zone
 		std::set<std::string> emptiedCorpses;	// our own corpses already looted
@@ -2399,12 +2401,13 @@ namespace
 		int equipped = EquipFromPacks(z, charname, st.zone, st.inventory, myClass, myRace, st.myId, worn, gear, stowedTo);
 		// without its equipment (on a corpse out of reach) a bot loses to anything near its level: it hunts small prey
 		// where it is bound, near the guards, not at a camp of its level (world.py reads the count too)
-		if (worn.size() < 4 && hs.homeSet && (campX != hs.homeX || campY != hs.homeY))
-		{
-			campX = hs.homeX; campY = hs.homeY; campZ = hs.homeZ;
+		auto settle = [&]() {
+			bool bare = worn.size() < 7 && hs.homeSet;	// (a bot that lost nothing wears 12 to 15 things)
+			campX = bare ? hs.homeX : hs.campX; campY = bare ? hs.homeY : hs.campY; campZ = bare ? hs.homeZ : hs.campZ;
 			roamX = campX; roamY = campY;
-		}
-		BotLog(charname, st.zone, "action=Worn count=%d camp=%.0f,%.0f,%.0f", (int)worn.size(), campX, campY, campZ);
+			BotLog(charname, st.zone, "action=Worn count=%d camp=%.0f,%.0f,%.0f", (int)worn.size(), campX, campY, campZ);
+		};
+		settle();
 		// food and drink in the inventory (item type 14 / 15): slot -> what is left of the stack. The real
 		// client eats and drinks by itself when it gets hungry; famished, a player regenerates nothing
 		std::map<int, int> food, drink;
@@ -3097,11 +3100,16 @@ namespace
 						lootedItems++;
 						carried++;
 					}
-					else if (p->opcode == (int16)0x3120 && p->size >= 214 && state == Loot)	// OP_ItemTradeIn: where the zone put what we looted
+					else if (p->opcode == (int16)0x3120 && p->size >= 214 && (state == Loot || state == Recover))	// OP_ItemTradeIn: where the zone put what we looted
 					{
 						// something we can wear and have nothing of: on at once, as a player would
 						int from = (short)(b[134] | (b[135] << 8));
-						if (from >= 22 && from <= 29 && CanWear(b, p->size, myClass, myRace))
+						if (from >= 1 && from <= 21)	// the zone put it on by itself
+						{
+							worn.insert(from);
+							NoteGear(gear, from, b);
+						}
+						else if (state == Loot && from >= 22 && from <= 29 && CanWear(b, p->size, myClass, myRace))
 							for (size_t k = 0; k < sizeof(kWearOrder) / sizeof(kWearOrder[0]); k++)
 							{
 								int to = kWearOrder[k];
@@ -3379,6 +3387,14 @@ namespace
 			// EQBOT_TOWN_EVERY=<minutes>: a trip now and then to empty the packs, hungry or not
 			if (!hs.wantTown && getenv("EQBOT_TOWN") && getenv("EQBOT_TOWN_EVERY") && now - std::max(hs.lastTown, start) > atol(getenv("EQBOT_TOWN_EVERY")) * 60000L)
 				hs.wantTown = true;
+			// no equipment and no corpse to fetch it from: what ten things looted sell for buys a weapon and some armor
+			if (!hs.wantTown && worn.size() < 7 && getenv("EQBOT_TOWN") && hs.items - hs.itemsAtTown >= 10 && (!hs.lastTown || now - hs.lastTown > 1200000))
+			{
+				bool corpse = false;
+				for (std::map<int, Mobile>::iterator it = myCorpses.begin(); it != myCorpses.end(); ++it)
+					corpse = corpse || !hs.emptiedCorpses.count(it->second.name);
+				hs.wantTown = !corpse;
+			}
 			if (hs.wantTown && !member && !underAttack && state == Seek && myMaxHp && myHp < 90)
 				setState(Rest, "before the trip to town");	// the road is walked without fighting back: leave healthy
 			if (hs.wantTown && !member && !underAttack && (state == Seek || state == Rest) && (!myMaxHp || myHp >= 90))
@@ -3460,7 +3476,7 @@ namespace
 						break;
 					}
 				}
-				int caution = std::max(hs.caution, worn.size() < 4 ? 4 : 0);	// (no equipment: see Worn)
+				int caution = std::max(hs.caution, worn.size() < 4 ? 4 : worn.size() < 7 ? 2 : 0);	// (no equipment: see Worn)
 				int maxPrey = std::max(1, myLevel + (members.empty() ? 0 : 2) - caution);	// white and below; a group takes yellow too
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
@@ -3734,6 +3750,8 @@ namespace
 						// the zone puts worn items back in their slots; what went to the packs is put on
 						// at the next login (logging in again now would be refused for a minute)
 						setState(Seek, lootedItems ? "corpse looted" : "corpse empty");
+						if (lootedItems)
+							settle();	// dressed again: back to the camp of its level
 						if (rationsBack)
 						{
 							// the rations came back, but not to the slots they left: only a new login tells where
@@ -3812,6 +3830,7 @@ namespace
 				// milestone 5: to town and back, then a new life at the camp
 				hs.wantTown = false;
 				hs.lastTown = NowMs();
+				hs.itemsAtTown = hs.items;
 				hs.townTrips++;
 				TownTrip(host, user, pass, charname, getenv("EQBOT_TOWN"), getenv("EQBOT_ZONELINES") ? getenv("EQBOT_ZONELINES") : "../botd/paths/zonelines.tsv");
 				continue;
@@ -4209,10 +4228,16 @@ namespace
 		for (size_t i = 0; i < spawns.size(); i++)
 			if (spawns[i].npc == 1 && (spawns[i].cls == 41 || spawns[i].cls == 32))	// Sony's 41; our MERCHANT is 32
 				merchants.push_back(spawns[i]);
-		const char* prefer = getenv("EQBOT_TOWN_NPC");	// a merchant known to sell food: tried first
+		// merchants known to sell what we need, in this order, before the closest ones: food, then weapons and armor
+		std::vector<std::string> prefer = Legs(getenv("EQBOT_TOWN_NPC") ? getenv("EQBOT_TOWN_NPC") : "");
+		auto rank = [&](const SpawnInfo& m) {
+			for (size_t i = 0; i < prefer.size(); i++)
+				if (m.name.compare(0, prefer[i].size(), prefer[i]) == 0) return i;
+			return prefer.size();
+		};
 		std::sort(merchants.begin(), merchants.end(), [&](const SpawnInfo& a, const SpawnInfo& b) {
-			bool pa = prefer && a.name.compare(0, strlen(prefer), prefer) == 0, pb = prefer && b.name.compare(0, strlen(prefer), prefer) == 0;
-			if (pa != pb) return pa;
+			size_t pa = rank(a), pb = rank(b);
+			if (pa != pb) return pa < pb;
 			return (a.x - meX) * (a.x - meX) + (a.y - meY) * (a.y - meY) < (b.x - meX) * (b.x - meX) + (b.y - meY) * (b.y - meY); });
 		unsigned tick = 0;
 		auto send = [&](bool walking, float tx, float ty) {
@@ -4232,11 +4257,32 @@ namespace
 		if (!getenv("EQBOT_NOPATH"))	// without paths, straight to the merchants as before
 			LoadZoneMap(map, st.zone);
 		float feet = map.Feet(meX, meY, meZ, zAbove);
-		int sold = 0, visited = 0;
+		int sold = 0, visited = 0, bought = 0;
 		bool didSell = toSell.empty();
-		for (size_t m = 0; m < merchants.size() && visited < 6 && !(didSell && haveFood && haveDrink) && !g_leave; m++)
+		// the purse (platinum, gold, silver, copper on us at 2460) and the worn slots that are taken: what is left
+		// after the meals fills the empty ones
+		long purse = 0;
+		if (pp.size() >= 2476)
+		{
+			uint32_t coins[4];
+			memcpy(coins, &pp[2460], sizeof(coins));
+			purse = coins[0] * 1000L + coins[1] * 100L + coins[2] * 10L + coins[3];
+		}
+		const int myClass = pp.size() > 58 ? pp[58] : 0, myRace = pp.size() > 57 ? pp[56] | (pp[57] << 8) : 0;
+		std::set<int> worn;
+		for (std::map<int, std::vector<unsigned char> >::iterator i = items.begin(); i != items.end(); ++i)
+			if (i->first >= 1 && i->first <= 21)
+				worn.insert(i->first);
+		const long purseBefore = purse;
+		const int wornBefore = (int)worn.size();
+		for (size_t m = 0; m < merchants.size() && visited < 6 + (int)prefer.size() && !g_leave; m++)
 		{
 			const SpawnInfo& mer = merchants[m];
+			// the errands are done, but for the clothes: only a merchant known for them, and with some money
+			if (didSell && haveFood && haveDrink && (rank(mer) == prefer.size() || EmptyBuySlots(worn) == 0 || purse < 100))
+				break;
+			if (visited >= 6 && rank(mer) == prefer.size())
+				break;
 			visited++;
 			long last = NowMs(), walkStart = last;
 			int throughs = 0;	// steps that went through something (a wall, a counter)
@@ -4276,11 +4322,17 @@ namespace
 			std::vector<Packet*> shop = Collect(*z, 3000, [](const std::vector<Packet*>&) { return false; });
 			bool opened = false;
 			int foodSlot = -1, drinkSlot = -1, foodCost = 0x7fffffff, drinkCost = 0x7fffffff, foodItem = 0, drinkItem = 0;
+			float asks = 1;	// what the merchant multiplies the prices by (charisma, standing), and divides them by when it buys
+			std::vector<Offer> offers;
 			for (size_t i = 0; i < shop.size(); i++)
 			{
 				const Packet* p = shop[i];
 				if (p->opcode == 0x0b20 && p->size >= 9 && p->pBuffer[8] == 1)
+				{
 					opened = true;
+					if (p->size >= 16) memcpy(&asks, p->pBuffer + 12, 4);
+					if (!(asks >= 0.5f && asks <= 20)) asks = 2;	// no number there: a dear one
+				}
 				if (p->opcode != 0x0c20 || p->size < 5 + 220)
 					continue;
 				const unsigned char* it = p->pBuffer + 5;	// OP_ShopItem: the Item_Struct after 5 bytes
@@ -4288,7 +4340,18 @@ namespace
 				int slot = (short)(it[134] | (it[135] << 8)), nr = it[130] | (it[131] << 8);
 				if (type == 14 && cost > 0 && cost < foodCost) { foodCost = cost; foodSlot = slot; foodItem = nr; }
 				if (type == 15 && cost > 0 && cost < drinkCost) { drinkCost = cost; drinkSlot = slot; drinkItem = nr; }
+				if (CanWear(it, 220, myClass, myRace))
+				{
+					Offer o = { slot, nr, cost, 0 };
+					for (int w = 1; w <= 21; w++)
+						if (FitsSlot(it, 220, w)) o.slots |= 1u << w;
+					// a weapon for both hands (types 1, 4 and 35) would push out what the other one holds
+					if ((type == 1 || type == 4 || type == 35) && worn.count(14)) o.slots &= ~(1u << 13);
+					if (o.slots) offers.push_back(o);
+				}
 			}
+			for (size_t i = 0; i < offers.size(); i++)
+				offers[i].cost = (int)(offers[i].cost * asks + 1);
 			DeleteAll(shop);
 			if (!opened)
 			{
@@ -4322,7 +4385,14 @@ namespace
 					int q, cost;
 					trade(0x2820, slot, 20, q, cost);	// OP_ShopPlayerSell: the zone caps the quantity at what the slot holds
 					BotLog(charname, st.zone, "action=TownSell merchant=%s slot=%d item=%d qty=%d", mer.name.c_str(), slot, nr, q);	// (the zone echoes the request: no price in it)
-					if (q >= 0) { sold++; emptied.insert(slot); }
+					if (q >= 0)
+					{
+						sold++;
+						emptied.insert(slot);
+						const std::vector<unsigned char>& it = items.count(slot) ? items[slot] : items[330 + slot % 10];
+						if (it.size() >= 220)
+							purse += (long)((it[140] | (it[141] << 8) | (it[142] << 16) | (it[143] << 24)) / asks) * std::max(1, q);
+					}
 				};
 				for (size_t i = 0; i < toSell.size(); i++)
 					sell(toSell[i], items[toSell[i]][130] | (items[toSell[i]][131] << 8));
@@ -4373,6 +4443,7 @@ namespace
 					if (q > 0)
 					{
 						BotLog(charname, st.zone, "action=TownBuy merchant=%s what=%s item=%d qty=%d copper=%d", mer.name.c_str(), what, item, q, cost);
+						purse -= std::max(0, cost);
 						return true;
 					}
 				}
@@ -4387,10 +4458,25 @@ namespace
 			if (!haveFood && foodSlot >= 0 && !gotFood) BotLog(charname, st.zone, "action=TownBuy merchant=%s what=food item=%d qty=0 why=cannot_afford", mer.name.c_str(), foodItem);
 			haveDrink = haveDrink || gotDrink;
 			haveFood = haveFood || gotFood;
+			// Something for each empty worn slot (the zone puts a purchase on by itself when its slot is free)
+			static const int one[] = { 1 };
+			// (not at the first merchant when others are named: the first is known for its food)
+			for (int slot = 0, pick; (prefer.size() < 2 || rank(mer) > 0) && bought < 14 && !g_leave && (pick = PickOffer(offers, worn, (int)std::min(purse, 1000000L), slot)) >= 0;)
+			{
+				if (buy(offers[pick].shopSlot, offers[pick].item, "gear", one, 1))
+				{
+					worn.insert(slot);
+					bought++;
+				}
+				else
+					purse = std::min(purse, (long)offers[pick].cost - 1);	// we had less than we thought
+				offers.erase(offers.begin() + pick);
+			}
 			z->Send(0x3720, 0, 0);	// OP_ShopEnd: close the window
 			{ std::vector<Packet*> g = Collect(*z, 600, [](const std::vector<Packet*>&) { return false; }); DeleteAll(g); }
 		}
-		BotLog(charname, st.zone, "action=Town town=%s merchants=%d sold=%d food=%d drink=%d", town.c_str(), visited, sold, haveFood ? 1 : 0, haveDrink ? 1 : 0);
+		BotLog(charname, st.zone, "action=Town town=%s merchants=%d sold=%d food=%d drink=%d gear=%d worn=%d>%d purse=%ld>%ld", town.c_str(), visited, sold, haveFood ? 1 : 0, haveDrink ? 1 : 0,
+		       bought, wornBefore, (int)worn.size(), purseBefore, purse);
 		// back: a new session, so that it starts from where we stand (the legs walk from the profile's position)
 		z->Disconnect();
 		delete z;

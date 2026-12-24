@@ -2,6 +2,7 @@
 // written here in the zone's .map format: a floor, and a pocket of three walls open away from the goal.
 #include "../tools/eqbot/BotMap.h"
 #include "../tools/eqbot/Prey.h"
+#include "../tools/eqbot/Shopping.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -163,6 +164,24 @@ int main()
 	EXPECT(ConsGreen(6, 2) && !ConsGreen(6, 3) && ConsGreen(13, 7) && !ConsGreen(13, 8) && ConsGreen(50, 36) && !ConsGreen(50, 37));
 	EXPECT(PreyCost(100, 6, 5) < PreyCost(100, 6, 3) && PreyCost(100, 6, 3) < PreyCost(400, 6, 5));
 	EXPECT(PreyCost(1500, 6, 3) < PreyCost(10, 6, 1) && PreyCost(10, 6, 2) < PreyCost(50, 6, 1));
+
+	// Shopping.h: the weapon first, within the purse, then armor; nothing for a slot that is taken or an empty purse
+	{
+		std::vector<Offer> shop;
+		shop.push_back(Offer{ 0, 6017, 300, 1u << 13 | 1u << 14 });	// club
+		shop.push_back(Offer{ 1, 6019, 3400, 1u << 13 | 1u << 14 });	// mace
+		shop.push_back(Offer{ 2, 2164, 1300, 1u << 17 });	// tunic
+		shop.push_back(Offer{ 3, 2028, 2600, 1u << 17 });	// better tunic
+		std::set<int> bare, armed;
+		armed.insert(13);
+		int slot = 0;
+		EXPECT(PickOffer(shop, bare, 1000, slot) == 0 && slot == 13);
+		EXPECT(PickOffer(shop, bare, 10000, slot) == 1 && slot == 13);
+		EXPECT(PickOffer(shop, armed, 4500, slot) == 2 && slot == 17);
+		EXPECT(PickOffer(shop, armed, 10000, slot) == 3 && slot == 17);
+		EXPECT(PickOffer(shop, armed, 1000, slot) == -1 && PickOffer(shop, bare, 100, slot) == -1);
+		EXPECT(EmptyBuySlots(bare) == 14 && EmptyBuySlots(armed) == 13);
+	}
 
 	if (failures)
 		printf("%d failure(s)\n", failures);

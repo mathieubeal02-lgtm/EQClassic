@@ -36,7 +36,7 @@ import sys
 import time
 
 DEFAULT_CURVE = '0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.40 0.45 0.50 0.60 0.80 1.00 1.00 0.90 0.60 0.30'
-NAKED = 4	# fewer worn slots than this: it lost its equipment (eqbot.cpp, Worn)
+NAKED = 7	# fewer worn slots than this: it lost its equipment (eqbot.cpp, Worn)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 

@@ -15,14 +15,16 @@ tick_seconds = 30
 timezone = Europe/Paris
 curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.40 0.45 0.50 0.60 0.80 1.00 1.00 0.90 0.60 0.30
 
-# The camps a bot climbs, in order: <zone> = <levels> <town or -> <merchant to try first or -> [camp x,y,z]
+# The camps a bot climbs, in order: <zone> = <levels> <town or -> <merchants to try first or -> [camp x,y,z]
 # (a second camp in the same zone: <zone>.<any name>. The town: next door, or the way there: innothule,grobb.
+# The merchants: separated by commas; the first for food, the others for the weapons and armor it lacks.
 # The camp: what the bot hunts around; without it, where it is bound. The first step has none: it is where the bots
 # that lost their equipment go back to)
 # A mob 4 levels below a bot of level 1 to 12 teaches it nothing: around the line to Grobb nearly all are level 1 to 3.
-# Trolls: the beginners' end of Innothule, its frogloks (levels 3 to 5), its kobold hunters (7), then South Ro.
+# Trolls: the beginners' end of Innothule, its frogloks (levels 3 to 5), then the snakes and orcs of South Ro. Not
+# Innothule's kobold hunters (level 7): they come in numbers, bots of levels 8 and 9 lost more there than they gained.
 [ladder]
-innothule = 1-4 grobb Ootok
-innothule.frogs = 5-7 grobb Ootok -299,186,-36
-innothule.kobolds = 8-10 grobb Ootok 214,1556,-25
-sro = 11-14 innothule,grobb Ootok 1349,-445,-12
+innothule = 1-4 grobb Ootok,Barsk,Jarlok
+innothule.frogs = 5-8 grobb Ootok,Barsk,Jarlok -299,186,-36
+sro = 9-11 innothule,grobb Ootok,Barsk,Jarlok 1395,-1263,-22
+sro.dunes = 12-14 innothule,grobb Ootok,Barsk,Jarlok 1349,-445,-12
