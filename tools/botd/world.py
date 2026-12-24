@@ -13,6 +13,7 @@ world.ini (see world.ini.example):
     [world]   bots, first, host, password, eqbot, logs, session_minutes = MIN-MAX, tick_seconds,
               curve = 24 numbers, the share of the bots online at each hour (local time)
     [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or -> [camp x,y,z]
+              (a second camp in the same zone: <zone>.<any name> = ...)
               in the order the bots climb it; they start in the first zone
 
 It never touches the database (setup-accounts.sh places the bots before the first run) and never
@@ -35,6 +36,7 @@ import sys
 import time
 
 DEFAULT_CURVE = '0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.40 0.45 0.50 0.60 0.80 1.00 1.00 0.90 0.60 0.30'
+NAKED = 7	# fewer worn slots than this: it lost its equipment (eqbot.cpp, Worn)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -78,10 +80,11 @@ def route(graph, start, goal):
 
 
 class Step:
-    def __init__(self, zone, spec):
+    def __init__(self, key, spec):
         f = spec.split()
         lo, hi = f[0].split('-')
-        self.zone, self.min, self.max = zone, int(lo), int(hi)
+        self.key, self.zone = key, key.split('.')[0]	# several camps in one zone: innothule, innothule.frogs
+        self.min, self.max = int(lo), int(hi)
         self.town = f[1] if len(f) > 1 and f[1] != '-' else ''
         self.npc = f[2] if len(f) > 2 and f[2] != '-' else ''
         self.camp = f[3] if len(f) > 3 and f[3] != '-' else ''
@@ -91,7 +94,8 @@ class Bot:
     def __init__(self, index, zone):
         self.index, self.name, self.account = index, bot_name(index), 'bot_%03d' % index
         self.zone, self.level = zone, 1
-        self.home = None	# the zone of its last hunt
+        self.home = None	# the ladder step of its last hunt
+        self.worn = None	# how many worn slots were taken at its last zone-in
         self.proc, self.until, self.back_at, self.sessions, self.strayed = None, 0, 0, 0, 0
 
 
@@ -144,12 +148,19 @@ class World:
         z = re.findall(r'action=(?:Zoned from=\S+ to=(\S+)|EnterZone)', text)
         if z and z[-1]:
             bot.zone = z[-1]
+        w = re.findall(r'action=Worn count=(\d+)', text)
+        if w:
+            bot.worn = int(w[-1])
 
     def step_for(self, bot):
         """The ladder step the bot should hunt in: the first whose top level it has not passed. The one it hunts in
-        already while it is at most a level short of it: a death takes a level back, and its corpse is there."""
+        already while it is at most a level short of it: a death takes a level back, and its corpse is there.
+        Without its equipment: the first step, the beginners' (there it may live), unless it goes back to a corpse
+        in another zone (strayed)."""
+        if bot.worn is not None and bot.worn < NAKED and not 0 < bot.strayed <= 3:
+            return self.ladder[0]
         for s in self.ladder:
-            if s.zone == bot.home and s.min - 1 <= bot.level <= s.max:
+            if s.key == bot.home and s.min - 1 <= bot.level <= s.max:
                 return s
         for s in self.ladder:
             if bot.level <= s.max:
@@ -165,9 +176,10 @@ class World:
         legs = route(self.graph, bot.zone, step.zone) if step.zone != bot.zone else []
         if step.zone != bot.zone and not legs:
             self.say(now, 'Move', bot=bot.name, result='no_route', **{'from': bot.zone, 'to': step.zone})
-            step = next((s for s in self.ladder if s.zone == bot.zone), step)	# stay where it is
-        bot.until, bot.sessions, bot.home = now + minutes * 60, bot.sessions + 1, step.zone
-        self.say(now, 'Start', bot=bot.name, level=bot.level, zone=step.zone, minutes=minutes, town=step.town or '-')
+            here = [s for s in self.ladder if s.zone == bot.zone]	# stay where it is
+            step = next((s for s in here if bot.level <= s.max), here[-1] if here else step)
+        bot.until, bot.sessions, bot.home = now + minutes * 60, bot.sessions + 1, step.key
+        self.say(now, 'Start', bot=bot.name, level=bot.level, zone=step.key, minutes=minutes, town=step.town or '-')
         if legs:
             self.say(now, 'Move', bot=bot.name, level=bot.level, route=','.join(legs), **{'from': bot.zone})
         if self.dry:

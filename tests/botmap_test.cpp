@@ -1,6 +1,8 @@
 // Unit tests for tools/eqbot/BotMap.h (the bot's ground, walls, paths and steering) on a small map
 // written here in the zone's .map format: a floor, and a pocket of three walls open away from the goal.
 #include "../tools/eqbot/BotMap.h"
+#include "../tools/eqbot/Prey.h"
+#include "../tools/eqbot/Shopping.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -157,6 +159,73 @@ int main()
 		crossed = crossed || map.InLine(x, y);
 	}
 	EXPECT(BotMap::Dist(x, y, 110, 0) <= 1 && !crossed);
+
+	// a goal too far for one search, from a tunnel that opens away from it: leg by leg, without going through
+	{
+		faces.clear();
+		Tri(-400, -400, 0, 4000, -400, 0, 4000, 400, 0);
+		Tri(-400, -400, 0, 4000, 400, 0, -400, 400, 0);
+		Wall(-60, 20, 20, 20);
+		Wall(20, 20, 20, -20);
+		Wall(20, -20, -60, -20);
+		BotMap wide;
+		EXPECT(WriteMap("botmap_far.map") && wide.Load("botmap_far.map"));
+		remove("botmap_far.map");
+		BotWalker far;
+		x = 0; y = 0; feet = 0; through = 0;
+		for (steps = 0; steps < 600 && BotMap::Dist(x, y, 3800, 100) > 1; steps++)
+			through += far.Walk(wide, x, y, feet, 3800, 100, 11, steps * 250L).through;
+		EXPECT(BotMap::Dist(x, y, 3800, 100) <= 1 && through == 0 && steps < 420);
+	}
+
+	// Prey.h: green as the zone says it, a level worth a detour, green ones last
+	EXPECT(ConsGreen(6, 2) && !ConsGreen(6, 3) && ConsGreen(13, 7) && !ConsGreen(13, 8) && ConsGreen(50, 36) && !ConsGreen(50, 37));
+	EXPECT(PreyCost(100, 6, 5) < PreyCost(100, 6, 3) && PreyCost(100, 6, 3) < PreyCost(400, 6, 5));
+	EXPECT(PreyCost(1500, 6, 3) < PreyCost(10, 6, 1) && PreyCost(10, 6, 2) < PreyCost(50, 6, 1));
+	// a rat at our feet that three players are nearer to is theirs; still ours when there is nothing else
+	EXPECT(PreyCost(300, 6, 5) < PreyCost(20, 6, 5, 3) && PreyCost(20, 6, 5, 3) < PreyCost(20, 6, 1));
+	// what we pass by: beside the walk, behind us, past its end, and no walk at all
+	EXPECT(fabsf(DistToWalk(50, 30, 0, 0, 100, 0) - 30) < 0.01f && fabsf(DistToWalk(-40, 30, 0, 0, 100, 0) - 50) < 0.01f);
+	EXPECT(fabsf(DistToWalk(103, 4, 0, 0, 100, 0) - 5) < 0.01f && fabsf(DistToWalk(3, 4, 0, 0, 0, 0) - 5) < 0.01f);
+	EXPECT(TooStrong(8, 11, false) && !TooStrong(8, 10, false) && TooStrong(8, 9, true) && !TooStrong(8, 8, true));
+	EXPECT(CommonName("a_rat") && CommonName("giant_water_moccasin") && !CommonName("Gwynn_Marthank") && !CommonName(""));
+	EXPECT(TeamPrey(8, 8) && TeamPrey(8, 7) && !TeamPrey(8, 6) && TeamPrey(7, 8));
+	EXPECT(SoloMax(1) == 1 && SoloMax(5) == 5 && SoloMax(6) == 4 && SoloMax(9) == 7);
+	EXPECT(AttacksFirst(-0x300) && AttacksFirst(-0x200) && !AttacksFirst(-0x100) && !AttacksFirst(-1) && !AttacksFirst(0) && !AttacksFirst(0x500));
+
+	// a better weapon: a quarter better, within half of the purse
+	{
+		std::vector<Offer> shop;
+		shop.push_back(Offer{ 0, 6017, 280, 1u << 13 | 1u << 14, 14.3f });	// splintering club
+		shop.push_back(Offer{ 1, 6019, 3391, 1u << 13 | 1u << 14, 17 });
+		shop.push_back(Offer{ 2, 6351, 6200, 1u << 13 | 1u << 14, 21 });	// fine steel morning star
+		shop.push_back(Offer{ 3, 2164, 1300, 1u << 17 });
+		EXPECT(PickUpgrade(shop, 14.3f, 50000) == 2 && PickUpgrade(shop, 14.3f, 12000) == -1 && PickUpgrade(shop, 13, 12000) == 1);
+		EXPECT(PickUpgrade(shop, 21, 50000) == -1 && PickUpgrade(shop, 0, 100) == -1);
+		unsigned char club[292] = { 0 };
+		club[190] = 28; club[191] = 4; club[194] = 3;
+		EXPECT(fabsf(WeaponPower(club, 292) - 14.29f) < 0.01f && WantsWeapon(WeaponPower(club, 292), 6400) && !WantsWeapon(21, 50000) && !WantsWeapon(14, 6000));
+		club[194] = 4;
+		EXPECT(WeaponPower(club, 292) == 0);
+	}
+
+	// Shopping.h: the weapon first, within the purse, then armor; nothing for a slot that is taken or an empty purse
+	{
+		std::vector<Offer> shop;
+		shop.push_back(Offer{ 0, 6017, 300, 1u << 13 | 1u << 14 });	// club
+		shop.push_back(Offer{ 1, 6019, 3400, 1u << 13 | 1u << 14 });	// mace
+		shop.push_back(Offer{ 2, 2164, 1300, 1u << 17 });	// tunic
+		shop.push_back(Offer{ 3, 2028, 2600, 1u << 17 });	// better tunic
+		std::set<int> bare, armed;
+		armed.insert(13);
+		int slot = 0;
+		EXPECT(PickOffer(shop, bare, 1000, slot) == 0 && slot == 13);
+		EXPECT(PickOffer(shop, bare, 10000, slot) == 1 && slot == 13);
+		EXPECT(PickOffer(shop, armed, 4500, slot) == 2 && slot == 17);
+		EXPECT(PickOffer(shop, armed, 10000, slot) == 3 && slot == 17);
+		EXPECT(PickOffer(shop, armed, 1000, slot) == -1 && PickOffer(shop, bare, 100, slot) == -1);
+		EXPECT(EmptyBuySlots(bare) == 14 && EmptyBuySlots(armed) == 13);
+	}
 
 	if (failures)
 		printf("%d failure(s)\n", failures);

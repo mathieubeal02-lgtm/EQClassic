@@ -49,6 +49,8 @@
 
 #include "EqSession.h"
 #include "BotMap.h"
+#include "Prey.h"
+#include "Shopping.h"
 
 using namespace EqBot;
 
@@ -1961,7 +1963,7 @@ namespace
 	//   Approach walk to it; Fight: target + auto-attack; Loot: every item of its corpse
 	//   Rest     sit until healed (under 90 % HP before a pull, and a short sit after each fight); stand on aggro
 	//   Flee     back to the camp under 20 % HP while the prey is still healthy
-//   Avoid    (Seek/Rest) a named 3+ levels above us within 70: walk away; prey near one is left alone
+//   Avoid    (Seek/Rest) a mob 3+ levels above us (a named: 1+) within 100: walk away; prey near one, or behind one, is left alone
 //   Recover  its own corpse, when one lies in the zone: walk to it and loot it. A try that fails (killed on the
 //            way, out of reach) is made again five minutes later; after two the bot gives the corpse up and asks
 //            for help on OOC (milestone 7).
@@ -1979,6 +1981,9 @@ namespace
 		long expGained;
 		bool campSet;	// the camp is where the first life began: the bot goes back there after a death
 		float campX, campY, campZ;
+		int itemsAtTown = 0;	// `items` at the last trip to town
+		bool homeSet = false;
+		float homeX = 0, homeY = 0, homeZ = 0;	// where we are bound, when it is in the camp's zone
 		std::set<std::string> emptiedCorpses;	// our own corpses already looted
 		std::map<std::string, int> corpseItems;	// what each of our corpses holds: the one with our equipment first
 		std::string campZone;	// the zone of the camp: a bot that wakes up in another one stops there (world.py walks it back)
@@ -2188,6 +2193,25 @@ namespace
 				break;
 			}
 		}
+		// a better weapon in the packs or their bags (bought in town, looted) takes the place of the one in hand
+		for (int from = 22; from <= 329; from++)
+		{
+			if (from == 30) from = 250;
+			if (!items.count(from) || !items.count(13) || !CanWear(&items[from][0], items[from].size(), cls, race) || !FitsSlot(&items[from][0], items[from].size(), 13))
+				continue;
+			float had = WeaponPower(&items[13][0], items[13].size()), has = WeaponPower(&items[from][0], items[from].size());
+			if (!had || has < had * 1.1f)	// (0: a weapon for both hands, left as it is)
+				continue;
+			Wear(z, from, 13);
+			MoveItem(z, kCursor, (uint32_t)from);	// the old one, on the cursor now
+			std::vector<Packet*> got = z.Poll(300);
+			DeleteAll(got);
+			std::swap(items[13], items[from]);
+			if (items[13].size() >= 198)
+				ShowWorn(z, me, 13, &items[13][0]);
+			BotLog(charname, zone, "action=Equip item=%d from=%d to=13 power=%.0f>%.0f", items[13][130] | (items[13][131] << 8), from, had, has);
+			moved++;
+		}
 		for (std::map<int, std::vector<unsigned char> >::iterator i = items.begin(); i != items.end(); ++i)
 			if (i->first >= 1 && i->first <= 21)
 			{
@@ -2223,9 +2247,15 @@ namespace
 		return false;
 	}
 
+	// the bots' characters (createbots): Bot and two letters
+	bool IsBotName(const std::string& n)
+	{
+		return n.size() == 5 && n.compare(0, 3, "Bot") == 0 && islower((unsigned char)n[3]) && islower((unsigned char)n[4]);
+	}
+
 	bool IsPreyName(const std::string& n)
 	{
-		return (n.compare(0, 2, "a_") == 0 || n.compare(0, 3, "an_") == 0) && !IsTownsfolkName(n);
+		return CommonName(n.c_str()) && !IsTownsfolkName(n);
 	}
 
 	struct ZoneLine { std::string zone, target; float x, y, z, range, minv, maxv; int mode; };
@@ -2287,7 +2317,11 @@ namespace
 			{
 				float b[3];
 				memcpy(&b[0], &pp[3832], 4); memcpy(&b[1], &pp[3852], 4); memcpy(&b[2], &pp[3872], 4);	// y, x, z
-				if (b[0] || b[1]) { hs.campX = b[1]; hs.campY = b[0]; hs.campZ = b[2]; }
+				if (b[0] || b[1])
+				{
+					hs.campX = hs.homeX = b[1]; hs.campY = hs.homeY = b[0]; hs.campZ = hs.homeZ = b[2];
+					hs.homeSet = true;
+				}
 			}
 			if (const char* camp = getenv("EQBOT_CAMP"))
 			{
@@ -2298,7 +2332,8 @@ namespace
 				if (n == 4) { hs.campX = x; hs.campY = y; hs.campZ = z; }
 			}
 		}
-		const float campX = hs.campX, campY = hs.campY, campZ = hs.campZ, campRadius = 800;
+		float campX = hs.campX, campY = hs.campY, campZ = hs.campZ;
+		const float campRadius = 800;
 		float roamX = campX, roamY = campY;
 		int myLevel = pp.size() > 60 ? pp[60] : 1;
 		int myHp = 100, myMaxHp = 0;	// percent; unknown until the zone sends our HP
@@ -2314,6 +2349,15 @@ namespace
 			if (sp == kMinorHealing) healGem = g;
 			if (sp == kFrostBolt) nukeGem = g;
 		}
+		// Dying empties the gems, not the book: a player memorizes again before the next fight. (Half of the population
+		// fought without its heal, and died with all its mana.)
+		int toMemorize = 0;
+		for (int k = 0; k < 256 && pp.size() >= 2406 && healGem < 0 && nukeGem < 0 && !toMemorize; k++)
+		{
+			int sp = pp[1878 + k * 2] | (pp[1879 + k * 2] << 8);
+			if (sp == kMinorHealing || sp == kFrostBolt) toMemorize = sp;
+		}
+		long memorizeSince = 0;
 		int myMana = pp.size() >= 72 ? (short)(pp[70] | (pp[71] << 8)) : 0, maxMana = myMana;
 		long castUntil = 0, lastManaRise = 0;
 		if (pp.size() >= 68) { uint32_t e; memcpy(&e, &pp[64], 4); myExp = e; }
@@ -2389,6 +2433,15 @@ namespace
 		Gear gear;
 		int stowedTo = 0;
 		int equipped = EquipFromPacks(z, charname, st.zone, st.inventory, myClass, myRace, st.myId, worn, gear, stowedTo);
+		// without its equipment (on a corpse out of reach) a bot loses to anything near its level: it hunts small prey
+		// where it is bound, near the guards, not at a camp of its level (world.py reads the count too)
+		auto settle = [&]() {
+			bool bare = worn.size() < 7 && hs.homeSet;	// (a bot that lost nothing wears 12 to 15 things)
+			campX = bare ? hs.homeX : hs.campX; campY = bare ? hs.homeY : hs.campY; campZ = bare ? hs.homeZ : hs.campZ;
+			roamX = campX; roamY = campY;
+			BotLog(charname, st.zone, "action=Worn count=%d camp=%.0f,%.0f,%.0f", (int)worn.size(), campX, campY, campZ);
+		};
+		settle();
 		// food and drink in the inventory (item type 14 / 15): slot -> what is left of the stack. The real
 		// client eats and drinks by itself when it gets hungry; famished, a player regenerates nothing
 		std::map<int, int> food, drink;
@@ -2591,21 +2644,60 @@ namespace
 			return true;
 		};
 		long lastAvoid = 0;
-		// NPCs we keep away from: 3 levels above us or more, neither a guard nor known to like us
+		// NPCs we keep away from: 3 levels above us or more (1 for a named), neither a guard nor known to leave us
+		// alone (Grobb's guards are Bashers: trolls ran from them). Unless it is on us.
 		auto isDanger = [&](int id) {
 			const Mobile& m = mobs[id];
-			if (!m.alive || m.level < myLevel + 3 || IsTownsfolkName(m.name))
+			if (!m.alive || IsTownsfolkName(m.name) || !TooStrong(myLevel, m.level, !IsPreyName(m.name)))
 				return false;
-			return !(faction.count(id) && faction[id] > 0);
+			return !faction.count(id) || AttacksFirst(faction[id]) || attackers.count(id) > 0;
 		};
 		// what a group has no chance against either: its members keep away too (they walked up to a level
 		// 27 skeleton at level 5, came back from their bind point to the same place, and died again)
 		auto isDeadly = [&](int id) { return mobs[id].level >= myLevel + 6 && isDanger(id); };
-		auto nearDanger = [&](float x, float y) {
+		// how many bots are at that mob; -1 when a real player is (their fight: we keep out of it)
+		auto fightersOn = [&](int id) {
+			int n = 0;
+			for (std::map<int, Mobile>::iterator it = players.begin(); it != players.end(); ++it)
+				if (it->first != st.myId && it->second.alive && fabsf(it->second.x - mobs[id].x) < 30 && fabsf(it->second.y - mobs[id].y) < 30)
+				{
+					if (!IsBotName(it->second.name)) return -1;
+					n++;
+				}
+			return n;
+		};
+		// a bot close to that mob, in health, that would come and help against it
+		auto mateNear = [&](int id) {
+			for (std::map<int, Mobile>::iterator it = players.begin(); it != players.end(); ++it)
+			{
+				const Mobile& p = it->second;
+				if (it->first != st.myId && p.alive && p.hp >= 80 && IsBotName(p.name) && TeamPrey(p.level, mobs[id].level) && mobs[id].level <= p.level + 1 &&
+				    fabsf(p.x - mobs[id].x) < 150 && fabsf(p.y - mobs[id].y) < 150)
+					return true;
+			}
+			return false;
+		};
+		std::map<int, long> considered;	// the strong ones, and when we asked
+		auto consider = [&](int id) {
+			unsigned char c[28];	// Consider_Struct: the zone drops any other size
+			memset(c, 0, sizeof(c));
+			c[0] = st.myId & 0xff; c[1] = st.myId >> 8;
+			c[4] = id & 0xff; c[5] = id >> 8;
+			z.Send((int16)0x3721, c, sizeof(c));
+		};
+		float keepAway = kKeepAway, passBy = kPassBy;	// (less in a dungeon, below: its walls keep apart, and its mobs stand close)
+		auto nearDanger = [&](float x, float y, float range) {
 			for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
-				if (fabsf(it->second.x - x) < 60 && fabsf(it->second.y - y) < 60 && isDanger(it->first))
+				if (fabsf(it->second.x - x) < range && fabsf(it->second.y - y) < range && isDanger(it->first))
 					return true;
 			return false;
+		};
+		// a danger that the walk to that place passes by (0: none)
+		auto dangerOnTheWay = [&](float x, float y) {
+			for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
+				if (DistToWalk(it->second.x, it->second.y, meX, meY, x, y) < passBy && isDanger(it->first))
+					return it->first;
+			return 0;
 		};
 		BotMap map;
 		LoadZoneMap(map, st.zone);
@@ -2629,7 +2721,18 @@ namespace
 		BotWalker walker;
 		walker.paths = !getenv("EQBOT_NOPATH");
 		walker.solid = map.Covered();	// a dungeon's walls are walls; an open zone's map has holes and odd corners
+		if (walker.solid) { keepAway = 60; passBy = 0; }
 		bool noWay = false;	// walkTo's last word: no path leads there
+		long purse = 0;	// what we came in with, in copper (platinum, gold, silver, copper at 2460)
+		if (pp.size() >= 2476)
+		{
+			uint32_t coins[4];
+			memcpy(coins, &pp[2460], sizeof(coins));
+			purse = coins[0] * 1000L + coins[1] * 100L + coins[2] * 10L + coins[3];
+		}
+		int healsOn = 0, healedAt = -1;	// the fight we heal in, and our health when we last did
+		int approachId = 0;	// the prey we walk to, and the time that walk may take
+		long approachMs = 60000;
 		long lastThrough = 0;
 		std::set<int> fledFrom;	// the ones too strong for us we ran from already
 		std::set<int> beatenBy;	// the ones we lost to in this life and could not shake off: counted once, and no second flight
@@ -2807,6 +2910,9 @@ namespace
 							mobs[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
 							skip.erase(si.id);
 							faction.erase(si.id);
+							attackers.erase(si.id);	// the zone gives a dead one's id to the next spawn
+							fledFrom.erase(si.id);
+							beatenBy.erase(si.id);
 						}
 					}
 					else if (p->opcode == (int16)0xb220 && p->size >= 12)	// SpawnHPUpdate: id, cur, max
@@ -3053,6 +3159,8 @@ namespace
 					{
 						int id = b[4] | (b[5] << 8);
 						int f = (int)(b[8] | (b[9] << 8) | (b[10] << 16) | ((unsigned)b[11] << 24));
+						if (!faction.count(id) && considered.count(id) && mobs.count(id))
+							BotLog(charname, st.zone, "action=Strong target=%s(%d) level=%d faction=%d attacks_first=%d", mobs[id].name.c_str(), id, mobs[id].level, f, AttacksFirst(f) ? 1 : 0);
 						faction[id] = f;
 					}
 					else if (p->opcode == (int16)0x9921 && p->size >= 4)	// ExpUpdate: uint32 exp
@@ -3081,11 +3189,16 @@ namespace
 						lootedItems++;
 						carried++;
 					}
-					else if (p->opcode == (int16)0x3120 && p->size >= 214 && state == Loot)	// OP_ItemTradeIn: where the zone put what we looted
+					else if (p->opcode == (int16)0x3120 && p->size >= 214 && (state == Loot || state == Recover))	// OP_ItemTradeIn: where the zone put what we looted
 					{
 						// something we can wear and have nothing of: on at once, as a player would
 						int from = (short)(b[134] | (b[135] << 8));
-						if (from >= 22 && from <= 29 && CanWear(b, p->size, myClass, myRace))
+						if (from >= 1 && from <= 21)	// the zone put it on by itself
+						{
+							worn.insert(from);
+							NoteGear(gear, from, b);
+						}
+						else if (state == Loot && from >= 22 && from <= 29 && CanWear(b, p->size, myClass, myRace))
 							for (size_t k = 0; k < sizeof(kWearOrder) / sizeof(kWearOrder[0]); k++)
 							{
 								int to = kWearOrder[k];
@@ -3114,6 +3227,11 @@ namespace
 							mobs[to].touched = true;
 						if (to == target && from != st.myId && players.count(from))
 							sharedTarget = true;	// another player hit it: the experience may go to them
+						if (to == st.myId && from && from != st.myId && !mobs.count(from) && !players.count(from))
+						{
+							Anomaly(charname, st.zone, "unknown_attacker", "id=%d damage=%d", from, dmg);
+							mobs[from] = Mobile{ "unknown", myLevel, meX, meY, meZ, 100, true };	// next to us: fight back
+						}
 						if (to == st.myId && from != st.myId && mobs.count(from))
 						{
 							hs.hitsTaken++;
@@ -3324,13 +3442,24 @@ namespace
 				if (!oom && myMana * 100 < maxMana * 30) { medding.insert(charname); gsay("oom, medding"); }
 				else if (oom && myMana * 100 >= maxMana * 90) { medding.erase(charname); gsay("ready"); }
 			}
+			// what is that strong one like? Asked from afar, one a turn, as a player who considers all that passes
+			for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
+			{
+				const Mobile& m = it->second;
+				if (faction.count(it->first) || !isDanger(it->first) || (considered.count(it->first) && now - considered[it->first] < 5000) ||
+				    fabsf(m.x - meX) > 250 || fabsf(m.y - meY) > 250)
+					continue;
+				considered[it->first] = now;
+				consider(it->first);
+				break;
+			}
 			// a dangerous NPC roams close (3 levels above us or more, not a guard, not known friendly):
 			// step away before it notices us, as a player keeping an eye on a named that wanders
 			bool avoided = false;
 			if (!underAttack && !downSince && (state == Seek || state == Rest))
 			{
 				int dangerId = 0;
-				float nearest = 70;
+				float nearest = walker.solid ? 70 : keepAway;
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
 					float d = sqrtf((it->second.x - meX) * (it->second.x - meX) + (it->second.y - meY) * (it->second.y - meY));
@@ -3363,6 +3492,16 @@ namespace
 			// EQBOT_TOWN_EVERY=<minutes>: a trip now and then to empty the packs, hungry or not
 			if (!hs.wantTown && getenv("EQBOT_TOWN") && getenv("EQBOT_TOWN_EVERY") && now - std::max(hs.lastTown, start) > atol(getenv("EQBOT_TOWN_EVERY")) * 60000L)
 				hs.wantTown = true;
+			// no equipment and no corpse to fetch it from: what ten things looted sell for buys a weapon and some armor
+			// (the money is there: at once, for want of a weapon)
+			if (!hs.wantTown && (!worn.count(13) && purse >= 1000 || worn.size() < 7 && hs.items - hs.itemsAtTown >= 10) &&
+			    getenv("EQBOT_TOWN") && (!hs.lastTown || now - hs.lastTown > 1200000))
+			{
+				bool corpse = false;
+				for (std::map<int, Mobile>::iterator it = myCorpses.begin(); it != myCorpses.end(); ++it)
+					corpse = corpse || !hs.emptiedCorpses.count(it->second.name);
+				hs.wantTown = !corpse;
+			}
 			if (hs.wantTown && !member && !underAttack && state == Seek && myMaxHp && myHp < 90)
 				setState(Rest, "before the trip to town");	// the road is walked without fighting back: leave healthy
 			if (hs.wantTown && !member && !underAttack && (state == Seek || state == Rest) && (!myMaxHp || myHp >= 90))
@@ -3370,6 +3509,21 @@ namespace
 				BotLog(charname, st.zone, "action=LeaveForTown hp=%d%% pos=%.0f,%.0f", myHp, meX, meY);
 				sit(false);
 				break;
+			}
+			if (toMemorize && !avoided && !downSince && !underAttack && (state == Seek || state == Rest))
+			{
+				sit(true);
+				if (!memorizeSince)
+					memorizeSince = now;
+				else if (now - memorizeSince > 5000)
+				{
+					uint32_t m[3] = { 0, (uint32_t)toMemorize, 1 };	// MemorizeSpell_Struct: gem, spell, 1: from the book
+					z.Send((int16)0x8221, m, sizeof(m));
+					BotLog(charname, st.zone, "action=Memorize spell=%d gem=0", toMemorize);
+					(toMemorize == kMinorHealing ? healGem : nukeGem) = 0;
+					toMemorize = 0;
+				}
+				continue;
 			}
 			if (!avoided && !downSince) switch (state)
 			{
@@ -3396,7 +3550,7 @@ namespace
 					int lid = member && grouped ? playerByName(leaderName) : 0;
 					if ((!lid || fabsf(players[lid].x - it->second.x) + fabsf(players[lid].y - it->second.y) < 150) &&
 					    !(hs.corpseRetryAt.count(it->second.name) && now < hs.corpseRetryAt[it->second.name]) &&
-					    !nearDanger(it->second.x, it->second.y))	// not while what killed us stands by it
+					    !nearDanger(it->second.x, it->second.y, 60))	// not while what killed us stands by it
 						{ corpseId = it->first; corpseHolds = holds; }
 				}
 				if (corpseId && !underAttack)
@@ -3444,15 +3598,23 @@ namespace
 						break;
 					}
 				}
-				// without its equipment (on a corpse out of reach) a bot loses to anything near its level
-				int caution = std::max(hs.caution, worn.size() < 4 ? 4 : 0);
+				int caution = std::max(hs.caution, worn.size() < 4 ? 4 : worn.size() < 7 || !worn.count(13) ? 2 : 0);	// (no equipment: see Worn)
 				int maxPrey = std::max(1, myLevel + (members.empty() ? 0 : 2) - caution);	// white and below; a group takes yellow too
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
 					const Mobile& m = it->second;
-					if (!m.alive || m.hp < 100 || skip.count(it->first) || m.level > maxPrey || !IsPreyName(m.name))
+					if (!m.alive || skip.count(it->first) || !IsPreyName(m.name))
 						continue;
-					if (nearDanger(m.x, m.y))
+					// hurt: someone's fight. We help bots with one of our level (or one above), as long as they are not enough
+					bool team = !member && members.empty() && TeamPrey(myLevel, m.level);
+					int on = m.hp < 100 ? fightersOn(it->first) : 0;
+					if (members.empty() && m.hp >= 100 && m.level > SoloMax(myLevel) && !mateNear(it->first))
+						continue;
+					if (m.level > maxPrey + (on ? 1 : 0) || (m.hp < 100 && (!team || on < 1 || on >= kFighters)))
+						continue;
+					if (faction.count(it->first) && faction[it->first] > 0)
+						continue;	// (asked when it was too strong for us)
+					if (nearDanger(m.x, m.y, keepAway))
 						continue;	// it would bring us next to a named that kills us
 					float fromCamp = sqrtf((m.x - campX) * (m.x - campX) + (m.y - campY) * (m.y - campY));
 					if (fromCamp > campRadius || nearZoneLine(m.x, m.y))
@@ -3461,7 +3623,17 @@ namespace
 					float d = sqrtf((m.x - meX) * (m.x - meX) + (m.y - meY) * (m.y - meY)) + fromCamp;
 					if (walker.solid)
 						d += fabsf(m.z - meZ) * 4;	// another floor: far by foot
-					if (d < best) { best = d; target = it->first; }
+					// who is nearer has it: bots of one camp all went for the same rat, up to sixteen of them
+					int nearer = 0;
+					float mine = sqrtf((m.x - meX) * (m.x - meX) + (m.y - meY) * (m.y - meY));
+					for (std::map<int, Mobile>::iterator pl = players.begin(); pl != players.end(); ++pl)
+						if (pl->first != st.myId && pl->second.alive && !members.count(pl->second.name) &&
+							sqrtf((m.x - pl->second.x) * (m.x - pl->second.x) + (m.y - pl->second.y) * (m.y - pl->second.y)) < mine)
+							nearer++;
+					if (team && nearer)
+						nearer--;	// two are welcome
+					d = PreyCost(d, myLevel, m.level, nearer);
+					if (d < best && !dangerOnTheWay(m.x, m.y)) { best = d; target = it->first; }
 				}
 				if (target)
 				{
@@ -3470,18 +3642,15 @@ namespace
 						setState(Approach, "closest prey");
 					else
 					{
-						unsigned char c[28];	// Consider_Struct: the zone drops any other size
-						memset(c, 0, sizeof(c));
-						c[0] = st.myId & 0xff; c[1] = st.myId >> 8;
-						c[4] = target & 0xff; c[5] = target >> 8;
-						z.Send((int16)0x3721, c, sizeof(c));
+						consider(target);
 						setState(Consider, "closest prey");
 					}
 				}
 				else
 				{
 					// nothing to hunt: stroll around the camp, as a player waiting for a respawn
-					if (now - lastNoPrey > 30000 || walkTo(roamX, roamY, campZ, step * 0.5f, 3) || noWay)
+					bool far = sqrtf((meX - campX) * (meX - campX) + (meY - campY) * (meY - campY)) > campRadius;	// on the way to it: run
+					if (now - lastNoPrey > 30000 || walkTo(roamX, roamY, campZ, far ? step : step * 0.5f, 3) || noWay)
 					{
 						float a = (rand() % 360) * 3.14159f / 180, r = 30 + rand() % 120;
 						roamX = campX + r * cosf(a);
@@ -3490,7 +3659,7 @@ namespace
 						{
 							roamX = campX; roamY = campY;	// in the rock
 						}
-						if (nearZoneLine(roamX, roamY)) { roamX = campX; roamY = campY; }
+						if (nearZoneLine(roamX, roamY) || nearDanger(roamX, roamY, keepAway)) { roamX = campX; roamY = campY; }
 						if (now - lastNoPrey > 30000)
 							BotLog(charname, st.zone, "action=NoPrey roam=%.0f,%.0f", roamX, roamY);
 						lastNoPrey = now;
@@ -3524,7 +3693,28 @@ namespace
 			{
 				if (!mobs.count(target) || !mobs[target].alive) { attack(false); setState(Seek, "prey gone"); break; }
 				Mobile& m = mobs[target];
-				if (state == Approach && now - stateSince > 60000)
+				if (state == Approach && !member && members.empty() && m.hp < 100 && !attackers.count(target) &&
+				    (!TeamPrey(myLevel, m.level) || fightersOn(target) < 0 || fightersOn(target) >= kFighters))
+				{
+					setState(Seek, "someone else is on it");
+					target = 0;
+					break;
+				}
+				// a danger came between us and it (patrols walk through the camps), or our prey walked up to one
+				if (int by = state == Approach && !member && !underAttack && !attackers.count(target) ? dangerOnTheWay(m.x, m.y) : 0)
+				{
+					BotLog(charname, st.zone, "action=GiveWay to=%s(%d) level=%d prey=%s(%d)", mobs[by].name.c_str(), by, mobs[by].level, m.name.c_str(), target);
+					attack(false);
+					setState(Seek, "danger on the way");
+					target = 0;
+					break;
+				}
+				if (state == Approach && approachId != target)
+				{
+					approachId = target;
+					approachMs = 60000 + (long)(sqrtf((m.x - meX) * (m.x - meX) + (m.y - meY) * (m.y - meY)) / speed * 1500);	// (a camp may be 4000 units long)
+				}
+				if (state == Approach && now - stateSince > approachMs)
 				{
 					Anomaly(charname, st.zone, "unreachable", "target=%s(%d) at=%.0f,%.0f me=%.0f,%.0f", m.name.c_str(), target, m.x, m.y, meX, meY);
 					skip.insert(target); setState(Seek, "too long to reach"); break;
@@ -3551,16 +3741,26 @@ namespace
 					gsay("assist");
 					lastAssistCall = now;
 				}
-				if (state == Fight && myMaxHp && myHp < 50 && castHeal("fighting"))
-					break;
-				if (state == Fight && myHp < 20 && m.hp > 50 && myMaxHp && beatenBy.insert(target).second)
+				// a heal in the fight costs the swings of its cast: worth it while it gives back more than the mob takes.
+				// When the last one did not, we swing (two bots healed themselves to death against a giant moccasin)
+				if (state == Fight && target != healsOn) { healsOn = target; healedAt = -1; }
+				if (state == Fight && myMaxHp && myHp < 50 && now >= castUntil && myHp > healedAt)
+				{
+					int before = myHp;
+					if (castHeal("fighting")) { healedAt = before; break; }
+				}
+				// others hit it too and it has chosen us: run, they finish it behind our back (a bot stood there and died
+				// with two others on the monster)
+				bool helped = state == Fight && myMaxHp && myHp < 30 && m.hp > 5 && underAttack && fightersOn(target) > 0;
+				if (helped || (state == Fight && myHp < 20 && m.hp > 50 && myMaxHp && beatenBy.insert(target).second))
 				{
 					float dx = meX - m.x, dy = meY - m.y, d = sqrtf(dx * dx + dy * dy) + 0.01f;
 					fleeX = meX + dx / d * 150;
 					fleeY = meY + dy / d * 150;
 					attack(false);
-					lostTo(target);
-					setState(Flee, "losing");
+					if (!helped)
+						lostTo(target);
+					setState(Flee, helped ? "the others have it" : "losing");
 					break;
 				}
 				if (closeIn)
@@ -3629,7 +3829,10 @@ namespace
 					z.Send(0x4f20, &corpse, sizeof(corpse));	// OP_EndLootRequest
 					hs.loots++;
 					hs.items += lootedItems;
-					mobs.erase(target);
+					// (another looter emptied the corpse, and what spawned since may have its id: forgotten, it killed a
+					// bot that did not see who was hitting it)
+					if (mobs.count(target) && !mobs[target].alive)
+						mobs.erase(target);
 					setState(Rest, lootedItems ? "looted" : "nothing to loot");
 					if (!members.empty()) gsay("sit");
 					target = 0;	// its id comes back with the next spawn: that one is not our prey
@@ -3718,6 +3921,8 @@ namespace
 						// the zone puts worn items back in their slots; what went to the packs is put on
 						// at the next login (logging in again now would be refused for a minute)
 						setState(Seek, lootedItems ? "corpse looted" : "corpse empty");
+						if (lootedItems)
+							settle();	// dressed again: back to the camp of its level
 						if (rationsBack)
 						{
 							// the rations came back, but not to the slots they left: only a new login tells where
@@ -3796,6 +4001,7 @@ namespace
 				// milestone 5: to town and back, then a new life at the camp
 				hs.wantTown = false;
 				hs.lastTown = NowMs();
+				hs.itemsAtTown = hs.items;
 				hs.townTrips++;
 				TownTrip(host, user, pass, charname, getenv("EQBOT_TOWN"), getenv("EQBOT_ZONELINES") ? getenv("EQBOT_ZONELINES") : "../botd/paths/zonelines.tsv");
 				continue;
@@ -3934,11 +4140,9 @@ namespace
 	int TravelLegs(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname,
 	               EqSession*& z, ZoneState& st, const std::vector<std::string>& legs, const std::vector<ZoneLine>& lines);
 
-	int Travel(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname,
-	           const std::string& route, const std::string& linesFile)
+	// "innothule,grobb": the zones to cross, one by one
+	std::vector<std::string> Legs(const std::string& route)
 	{
-		std::vector<ZoneLine> lines = LoadZoneLines(linesFile);
-		if (lines.empty()) { Step(false, "zone lines", "none in " + linesFile); return 1; }
 		std::vector<std::string> legs;
 		for (size_t a = 0, b; a < route.size(); a = b + 1)
 		{
@@ -3946,6 +4150,15 @@ namespace
 			if (b == std::string::npos) b = route.size();
 			if (b > a) legs.push_back(route.substr(a, b - a));
 		}
+		return legs;
+	}
+
+	int Travel(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname,
+	           const std::string& route, const std::string& linesFile)
+	{
+		std::vector<ZoneLine> lines = LoadZoneLines(linesFile);
+		if (lines.empty()) { Step(false, "zone lines", "none in " + linesFile); return 1; }
+		std::vector<std::string> legs = Legs(route);
 		HearTerm();
 		EqSession* z = new EqSession();
 		ZoneState st;
@@ -4014,7 +4227,13 @@ namespace
 						myId = b[8] | (b[9] << 8);
 					else if (p->opcode == kDeath && p->size >= 8 && myId && (b[0] | (b[1] << 8)) == myId)
 					{
-						BotLog(charname, st.zone, "action=Killed on_the_road=1 to=%s at=%.0f,%.0f", to.c_str(), meX, meY);
+						int killer = b[4] | (b[5] << 8);
+						std::string by = "?";
+						std::vector<SpawnInfo> there = DecodeSpawns(st.spawnPackets);
+						for (size_t k = 0; k < there.size(); k++)
+							if (there[k].id == killer)
+								by = there[k].name;
+						BotLog(charname, st.zone, "action=Killed on_the_road=1 to=%s at=%.0f,%.0f by=%s(%d)", to.c_str(), meX, meY, by.c_str(), killer);
 						killed = true;
 					}
 					else if (p->opcode == (int16)0x4d21 && p->size >= 44)	// TeleportPC: the zone sends us elsewhere
@@ -4148,8 +4367,11 @@ namespace
 		}
 		if (!in) { BotLog(charname, "-", "action=Town result=login_failed"); delete z; return false; }
 		std::string home = st.zone;
-		std::vector<std::string> there(1, town), back(1, home);
-		if (lines.empty() || TravelLegs(host, user, pass, charname, z, st, there, lines) != 1)
+		std::vector<std::string> there = Legs(town), back;	// the town, or the way there when it is not next door
+		for (size_t i = there.size(); i-- > 1;)
+			back.push_back(there[i - 1]);
+		back.push_back(home);
+		if (lines.empty() || TravelLegs(host, user, pass, charname, z, st, there, lines) != (int)there.size())
 		{
 			BotLog(charname, st.zone, "action=Town result=not_reached town=%s", town.c_str());
 			z->Disconnect();
@@ -4183,10 +4405,16 @@ namespace
 		for (size_t i = 0; i < spawns.size(); i++)
 			if (spawns[i].npc == 1 && (spawns[i].cls == 41 || spawns[i].cls == 32))	// Sony's 41; our MERCHANT is 32
 				merchants.push_back(spawns[i]);
-		const char* prefer = getenv("EQBOT_TOWN_NPC");	// a merchant known to sell food: tried first
+		// merchants known to sell what we need, in this order, before the closest ones: food, then weapons and armor
+		std::vector<std::string> prefer = Legs(getenv("EQBOT_TOWN_NPC") ? getenv("EQBOT_TOWN_NPC") : "");
+		auto rank = [&](const SpawnInfo& m) {
+			for (size_t i = 0; i < prefer.size(); i++)
+				if (m.name.compare(0, prefer[i].size(), prefer[i]) == 0) return i;
+			return prefer.size();
+		};
 		std::sort(merchants.begin(), merchants.end(), [&](const SpawnInfo& a, const SpawnInfo& b) {
-			bool pa = prefer && a.name.compare(0, strlen(prefer), prefer) == 0, pb = prefer && b.name.compare(0, strlen(prefer), prefer) == 0;
-			if (pa != pb) return pa;
+			size_t pa = rank(a), pb = rank(b);
+			if (pa != pb) return pa < pb;
 			return (a.x - meX) * (a.x - meX) + (a.y - meY) * (a.y - meY) < (b.x - meX) * (b.x - meX) + (b.y - meY) * (b.y - meY); });
 		unsigned tick = 0;
 		auto send = [&](bool walking, float tx, float ty) {
@@ -4206,11 +4434,33 @@ namespace
 		if (!getenv("EQBOT_NOPATH"))	// without paths, straight to the merchants as before
 			LoadZoneMap(map, st.zone);
 		float feet = map.Feet(meX, meY, meZ, zAbove);
-		int sold = 0, visited = 0;
+		int sold = 0, visited = 0, bought = 0;
+		float power = items.count(13) ? WeaponPower(&items[13][0], items[13].size()) : 0;	// of the weapon in hand (0: none, or one for both hands)
 		bool didSell = toSell.empty();
-		for (size_t m = 0; m < merchants.size() && visited < 6 && !(didSell && haveFood && haveDrink) && !g_leave; m++)
+		// the purse (platinum, gold, silver, copper on us at 2460) and the worn slots that are taken: what is left
+		// after the meals fills the empty ones
+		long purse = 0;
+		if (pp.size() >= 2476)
+		{
+			uint32_t coins[4];
+			memcpy(coins, &pp[2460], sizeof(coins));
+			purse = coins[0] * 1000L + coins[1] * 100L + coins[2] * 10L + coins[3];
+		}
+		const int myClass = pp.size() > 58 ? pp[58] : 0, myRace = pp.size() > 57 ? pp[56] | (pp[57] << 8) : 0;
+		std::set<int> worn;
+		for (std::map<int, std::vector<unsigned char> >::iterator i = items.begin(); i != items.end(); ++i)
+			if (i->first >= 1 && i->first <= 21)
+				worn.insert(i->first);
+		const long purseBefore = purse;
+		const int wornBefore = (int)worn.size();
+		for (size_t m = 0; m < merchants.size() && visited < 6 + (int)prefer.size() && !g_leave; m++)
 		{
 			const SpawnInfo& mer = merchants[m];
+			// the errands are done, but for the clothes: only a merchant known for them, and with some money
+			if (didSell && haveFood && haveDrink && (rank(mer) == prefer.size() || (EmptyBuySlots(worn) == 0 && !WantsWeapon(power, purse)) || purse < 100))
+				break;
+			if (visited >= 6 && rank(mer) == prefer.size())
+				break;
 			visited++;
 			long last = NowMs(), walkStart = last;
 			int throughs = 0;	// steps that went through something (a wall, a counter)
@@ -4250,11 +4500,17 @@ namespace
 			std::vector<Packet*> shop = Collect(*z, 3000, [](const std::vector<Packet*>&) { return false; });
 			bool opened = false;
 			int foodSlot = -1, drinkSlot = -1, foodCost = 0x7fffffff, drinkCost = 0x7fffffff, foodItem = 0, drinkItem = 0;
+			float asks = 1;	// what the merchant multiplies the prices by (charisma, standing), and divides them by when it buys
+			std::vector<Offer> offers;
 			for (size_t i = 0; i < shop.size(); i++)
 			{
 				const Packet* p = shop[i];
 				if (p->opcode == 0x0b20 && p->size >= 9 && p->pBuffer[8] == 1)
+				{
 					opened = true;
+					if (p->size >= 16) memcpy(&asks, p->pBuffer + 12, 4);
+					if (!(asks >= 0.5f && asks <= 20)) asks = 2;	// no number there: a dear one
+				}
 				if (p->opcode != 0x0c20 || p->size < 5 + 220)
 					continue;
 				const unsigned char* it = p->pBuffer + 5;	// OP_ShopItem: the Item_Struct after 5 bytes
@@ -4262,7 +4518,18 @@ namespace
 				int slot = (short)(it[134] | (it[135] << 8)), nr = it[130] | (it[131] << 8);
 				if (type == 14 && cost > 0 && cost < foodCost) { foodCost = cost; foodSlot = slot; foodItem = nr; }
 				if (type == 15 && cost > 0 && cost < drinkCost) { drinkCost = cost; drinkSlot = slot; drinkItem = nr; }
+				if (CanWear(it, 220, myClass, myRace))
+				{
+					Offer o = { slot, nr, cost, 0, WeaponPower(it, 220) };
+					for (int w = 1; w <= 21; w++)
+						if (FitsSlot(it, 220, w)) o.slots |= 1u << w;
+					// a weapon for both hands (types 1, 4 and 35) would push out what the other one holds
+					if ((type == 1 || type == 4 || type == 35) && worn.count(14)) o.slots &= ~(1u << 13);
+					if (o.slots) offers.push_back(o);
+				}
 			}
+			for (size_t i = 0; i < offers.size(); i++)
+				offers[i].cost = (int)(offers[i].cost * asks + 1);
 			DeleteAll(shop);
 			if (!opened)
 			{
@@ -4296,7 +4563,14 @@ namespace
 					int q, cost;
 					trade(0x2820, slot, 20, q, cost);	// OP_ShopPlayerSell: the zone caps the quantity at what the slot holds
 					BotLog(charname, st.zone, "action=TownSell merchant=%s slot=%d item=%d qty=%d", mer.name.c_str(), slot, nr, q);	// (the zone echoes the request: no price in it)
-					if (q >= 0) { sold++; emptied.insert(slot); }
+					if (q >= 0)
+					{
+						sold++;
+						emptied.insert(slot);
+						const std::vector<unsigned char>& it = items.count(slot) ? items[slot] : items[330 + slot % 10];
+						if (it.size() >= 220)
+							purse += (long)((it[140] | (it[141] << 8) | (it[142] << 16) | (it[143] << 24)) / asks) * std::max(1, q);
+					}
 				};
 				for (size_t i = 0; i < toSell.size(); i++)
 					sell(toSell[i], items[toSell[i]][130] | (items[toSell[i]][131] << 8));
@@ -4347,6 +4621,7 @@ namespace
 					if (q > 0)
 					{
 						BotLog(charname, st.zone, "action=TownBuy merchant=%s what=%s item=%d qty=%d copper=%d", mer.name.c_str(), what, item, q, cost);
+						purse -= std::max(0, cost);
 						return true;
 					}
 				}
@@ -4361,10 +4636,34 @@ namespace
 			if (!haveFood && foodSlot >= 0 && !gotFood) BotLog(charname, st.zone, "action=TownBuy merchant=%s what=food item=%d qty=0 why=cannot_afford", mer.name.c_str(), foodItem);
 			haveDrink = haveDrink || gotDrink;
 			haveFood = haveFood || gotFood;
+			// Something for each empty worn slot (the zone puts a purchase on by itself when its slot is free)
+			static const int one[] = { 1 };
+			// (not at the first merchant when others are named: the first is known for its food)
+			for (int slot = 0, pick; (prefer.size() < 2 || rank(mer) > 0) && bought < 14 && !g_leave && (pick = PickOffer(offers, worn, (int)std::min(purse, 1000000L), slot)) >= 0;)
+			{
+				if (buy(offers[pick].shopSlot, offers[pick].item, "gear", one, 1))
+				{
+					if (slot == 13) power = offers[pick].power;
+					worn.insert(slot);
+					bought++;
+				}
+				else
+					purse = std::min(purse, (long)offers[pick].cost - 1);	// we had less than we thought
+				offers.erase(offers.begin() + pick);
+			}
+			// and a better weapon than the one in hand: it goes to a pack, the next session puts it on
+			int better = worn.count(13) && power > 0 && !g_leave ? PickUpgrade(offers, power, (int)std::min(purse, 1000000L)) : -1;
+			if (better >= 0 && buy(offers[better].shopSlot, offers[better].item, "weapon", one, 1))
+			{
+				BotLog(charname, st.zone, "action=NewWeapon item=%d power=%.0f>%.0f", offers[better].item, power, offers[better].power);
+				power = offers[better].power;
+				bought++;
+			}
 			z->Send(0x3720, 0, 0);	// OP_ShopEnd: close the window
 			{ std::vector<Packet*> g = Collect(*z, 600, [](const std::vector<Packet*>&) { return false; }); DeleteAll(g); }
 		}
-		BotLog(charname, st.zone, "action=Town town=%s merchants=%d sold=%d food=%d drink=%d", town.c_str(), visited, sold, haveFood ? 1 : 0, haveDrink ? 1 : 0);
+		BotLog(charname, st.zone, "action=Town town=%s merchants=%d sold=%d food=%d drink=%d gear=%d worn=%d>%d purse=%ld>%ld", town.c_str(), visited, sold, haveFood ? 1 : 0, haveDrink ? 1 : 0,
+		       bought, wornBefore, (int)worn.size(), purseBefore, purse);
 		// back: a new session, so that it starts from where we stand (the legs walk from the profile's position)
 		z->Disconnect();
 		delete z;
@@ -4380,7 +4679,7 @@ namespace
 			if (attempt) { delete z; z = new EqSession(); st = ZoneState(); }
 			in = EnterZone(host, user, pass, charname, *z, st);
 		}
-		bool ok = in && TravelLegs(host, user, pass, charname, z, st, back, lines) == 1;
+		bool ok = in && TravelLegs(host, user, pass, charname, z, st, back, lines) == (int)back.size();
 		BotLog(charname, st.zone, "action=TownBack result=%s zone=%s", ok ? "ok" : g_leave ? "leaving" : "failed", st.zone.empty() ? town.c_str() : st.zone.c_str());
 		if (in) z->Disconnect();
 		delete z;

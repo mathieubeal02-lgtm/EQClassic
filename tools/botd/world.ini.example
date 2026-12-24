@@ -15,10 +15,17 @@ tick_seconds = 30
 timezone = Europe/Paris
 curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.40 0.45 0.50 0.60 0.80 1.00 1.00 0.90 0.60 0.30
 
-# The zones a bot climbs, in order: <zone> = <levels> <town next door or -> <merchant to try first or -> [camp x,y,z]
-# (the camp: what it hunts around; without it, where the bot is bound)
-# (trolls: Innothule, then the Feerrott; Grobb sells bread and milk to both. The Feerrott has little prey of levels
-# 6 to 10, and a level 25 bard next to the line from Innothule)
+# The camps a bot climbs, in order: <zone> = <levels> <town or -> <merchants to try first or -> [camp x,y,z]
+# (a second camp in the same zone: <zone>.<any name>. The town: next door, or the way there: innothule,grobb.
+# The merchants: separated by commas; the first for food, the others for the weapons and armor it lacks.
+# The camp: what the bot hunts around; without it, where it is bound. The first step has none: it is where the bots
+# that lost their equipment go back to)
+# A mob 4 levels below a bot of level 1 to 12 teaches it nothing: most of what lives in the south of Innothule is
+# level 1 to 3, but there is enough of level 5 and 8 for eight levels, next to Grobb and to where the bots come back.
+# At level 9 the kobold hunters (level 7) of its north are the next prey; at level 8 they killed 9 times in an hour.
+# Not the frogloks' camp between the two: three patrols of troll hunters (levels 9 to 15) walk through it all day.
+# South Ro from level 11 has not been tried: at level 9, the road to it (through the kobolds) killed three times in four.
 [ladder]
-innothule = 1-10 grobb Ootok
-feerrott = 11-14 - - -1794,-827,-24
+innothule = 1-8 grobb Ootok,Barsk,Jarlok
+innothule.kobolds = 9-10 grobb Ootok,Barsk,Jarlok 214,1556,-25
+sro = 11-14 innothule,grobb Ootok,Barsk,Jarlok 1395,-1263,-22
