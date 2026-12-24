@@ -411,10 +411,11 @@ public:
 				float a = base + sd * kTurn[k] * 3.14159265f / 180;
 				float nx = x + cosf(a) * s, ny = y + sinf(a) * s;
 				float g = map.StepTo(x, y, feet, nx, ny, kStepUp, kEye);
-				if (g == BotMap::kNoGround && k == 0 && solid && OnLeg(x, y))
+				if (g == BotMap::kNoGround && k == 0 && OnLeg(x, y) && (solid || !map.InLine(nx, ny)))
 				{
 					// on a leg the search walked all along, from other spots than ours: over rubble under a low
-					// ceiling the one between is refused. Turning aside there is how a bot got shut in.
+					// ceiling the one between is refused. Turning aside there is how a bot got shut in (or, by a
+					// tree in the open, went to and fro until its journey timed out).
 					g = map.Ground(nx, ny, feet + kStepUp);
 					if (g == BotMap::kNoGround || g < feet - BotMap::kMaxDrop)
 						g = feet;

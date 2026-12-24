@@ -12,7 +12,7 @@ town (milestone 5).
 world.ini (see world.ini.example):
     [world]   bots, first, host, password, eqbot, logs, session_minutes = MIN-MAX, tick_seconds,
               curve = 24 numbers, the share of the bots online at each hour (local time)
-    [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or -> [camp x,y,z]
+    [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or -> [camp x,y,z or -] [size of its groups]
               (a second camp in the same zone: <zone>.<any name> = ...)
               in the order the bots climb it; they start in the first zone
 
@@ -88,6 +88,7 @@ class Step:
         self.town = f[1] if len(f) > 1 and f[1] != '-' else ''
         self.npc = f[2] if len(f) > 2 and f[2] != '-' else ''
         self.camp = f[3] if len(f) > 3 and f[3] != '-' else ''
+        self.party = int(f[4]) if len(f) > 4 and f[4] != '-' else 0	# the bots of this camp hunt in groups of up to so many
 
 
 class Bot:
@@ -188,6 +189,9 @@ class World:
             return
         # its camp: a point of the ladder, or where the bot is bound. Awake in another zone, it stops (code 3)
         env = dict(os.environ, EQBOT_LFG='1', EQBOT_CAMP=step.zone + (':' + step.camp if step.camp else ''))
+        env.pop('EQBOT_PARTY', None)
+        if step.party > 1:
+            env['EQBOT_PARTY'] = str(step.party)
         if step.town:
             env['EQBOT_TOWN'] = step.town
         if step.npc:
