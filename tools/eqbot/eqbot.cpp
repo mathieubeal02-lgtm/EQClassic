@@ -51,6 +51,7 @@
 #include "BotMap.h"
 #include "Prey.h"
 #include "Shopping.h"
+#include "Spells.h"
 
 using namespace EqBot;
 
@@ -1998,11 +1999,40 @@ namespace
 		bool wantTown;	// out of food or drink: go to town (EQBOT_TOWN), sell, buy, come back
 		long lastTown;
 		int townTrips;
+		std::map<int, long> buffUntil;	// our buffs, by spell, and until when they last (a death takes them)
 		int caution = 0, easyKills = 0;	// levels below its own a bot looks for its prey: one more after each lost fight, one less after ten won with half its health
 		HuntStats() : kills(0), loots(0), items(0), deaths(0), hitsDealt(0), damageDealt(0), hitsTaken(0), damageTaken(0),
 		              refused(0), recovered(0), equipped(0), assists(0), casts(0), throughWall(0), expGained(0), campSet(false), campX(0), campY(0), campZ(0), sayDeath(false),
 		              wantTown(false), lastTown(0), townTrips(0), helpX(0), helpY(0) {}
 	};
+
+	// Where our corpses lie and what they hold, from one session to the next (EQBOT_CORPSES: a file, a line for each death or
+	// corpse emptied: zone, x, y, things on it). A bot that died naked left empty corpses beside the one with its equipment,
+	// and at the next login went for any of them.
+	void NoteCorpse(const std::string& zone, float x, float y, int holds)
+	{
+		FILE* f = getenv("EQBOT_CORPSES") ? fopen(getenv("EQBOT_CORPSES"), "a") : 0;
+		if (!f) return;
+		fprintf(f, "%s %.0f %.0f %d\n", zone.c_str(), x, y, holds);
+		fclose(f);
+	}
+
+	// What the corpse at that place holds: the last note within a few steps of it (we may have moved since our last
+	// position), -1 when there is none.
+	int CorpseHolds(const std::string& zone, float x, float y)
+	{
+		FILE* f = getenv("EQBOT_CORPSES") ? fopen(getenv("EQBOT_CORPSES"), "r") : 0;
+		int holds = -1;
+		if (!f) return holds;
+		char z[64];
+		float nx, ny;
+		int n;
+		while (fscanf(f, "%63s %f %f %d", z, &nx, &ny, &n) == 4)
+			if (zone == z && fabsf(nx - x) < 12 && fabsf(ny - y) < 12)
+				holds = n;
+		fclose(f);
+		return holds;
+	}
 
 	// Items of the bulk inventory sent at zone-in: slot -> Item_Struct bytes.
 	std::map<int, std::vector<unsigned char> > InventoryItems(const std::vector<unsigned char>& packet)
@@ -2340,26 +2370,46 @@ namespace
 		bool knockedOut = false;	// at 0 HP or less: unconscious, as the client is (death comes at -10)
 		long downSince = 0;
 		long myExp = -1;
-		// spells in the gems (setup-accounts.sh scribes Minor Healing for clerics, Frost Bolt for wizards)
-		const int kMinorHealing = 200, kMinorHealingMana = 10, kFrostBolt = 54, kFrostBoltMana = 10;
-		int healGem = -1, nukeGem = -1;
-		for (int g = 0; g < 8 && pp.size() >= 2406; g++)
-		{
-			int sp = pp[2390 + g * 2] | (pp[2391 + g * 2] << 8);
-			if (sp == kMinorHealing) healGem = g;
-			if (sp == kFrostBolt) nukeGem = g;
-		}
-		// Dying empties the gems, not the book: a player memorizes again before the next fight. (Half of the population
-		// fought without its heal, and died with all its mana.)
-		int toMemorize = 0;
-		for (int k = 0; k < 256 && pp.size() >= 2406 && healGem < 0 && nukeGem < 0 && !toMemorize; k++)
+		// the spells (setup-accounts.sh scribes the first one; the others are bought in town): the book at 1878, the gems at 2390
+		const int myClass = pp.size() > 58 ? pp[58] : 0;
+		const bool cleric = myClass == 2, wizard = myClass == 12;	// (the others fight, and cast besides)
+		std::set<int> book;
+		int freePage = -1, gems[8];
+		for (int k = 0; k < 256 && pp.size() >= 2406; k++)
 		{
 			int sp = pp[1878 + k * 2] | (pp[1879 + k * 2] << 8);
-			if (sp == kMinorHealing || sp == kFrostBolt) toMemorize = sp;
+			if (sp && sp != 0xffff) book.insert(sp);
+			else if (freePage < 0) freePage = k;
 		}
+		for (int g = 0; g < 8; g++)
+			gems[g] = pp.size() >= 2406 ? pp[2390 + g * 2] | (pp[2391 + g * 2] << 8) : 0xffff;
+		int healGem = -1, nukeGem = -1;
+		const BotSpell *heal = 0, *nuke = 0;	// what is in those gems
+		std::map<int, int> buffGems;	// spell -> gem
+		std::vector<std::pair<int, const BotSpell*> > toMemorize;	// gem, spell
+		// Dying empties the gems, not the book: a player memorizes again before the next fight. (Half of the population
+		// fought without its heal, and died with all its mana.)
+		auto prepareGems = [&]() {
+			std::vector<const BotSpell*> hold = SpellsToHold(myClass, myLevel, book);
+			std::set<int> kept;
+			healGem = nukeGem = -1; heal = nuke = 0;
+			buffGems.clear(); toMemorize.clear();
+			auto ready = [&](const BotSpell* sp, int g) {
+				if (sp->line == kLineHeal) { heal = sp; healGem = g; }
+				else if (sp->line == kLineNuke) { nuke = sp; nukeGem = g; }
+				else buffGems[sp->id] = g;
+			};
+			for (size_t k = 0; k < hold.size(); k++)
+				for (int g = 0; g < 8; g++)
+					if (gems[g] == hold[k]->id && !kept.count(g)) { kept.insert(g); ready(hold[k], g); hold[k] = 0; break; }
+			for (size_t k = 0; k < hold.size(); k++)
+				for (int g = 0; g < 8 && hold[k]; g++)
+					if (!kept.count(g)) { kept.insert(g); toMemorize.push_back(std::make_pair(g, hold[k])); hold[k] = 0; }
+		};
+		prepareGems();
 		long memorizeSince = 0;
 		int myMana = pp.size() >= 72 ? (short)(pp[70] | (pp[71] << 8)) : 0, maxMana = myMana;
-		long castUntil = 0, lastManaRise = 0;
+		long castUntil = 0, castReady = 0, lastManaRise = 0;	// casting until, and the gems lit again from
 		if (pp.size() >= 68) { uint32_t e; memcpy(&e, &pp[64], 4); myExp = e; }
 		std::map<int, Mobile> mobs;
 		std::vector<SpawnInfo> spawns = DecodeSpawns(st.spawnPackets);
@@ -2390,8 +2440,15 @@ namespace
 				mobs[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
 			else if (si.name.compare(0, charname.size() + 2, charname + "'s") == 0 && !hs.emptiedCorpses.count(si.name))
 			{
+				int holds = CorpseHolds(st.zone, si.x, si.y);
+				BotLog(charname, "-", "action=SeeCorpse name=%s at=%.0f,%.0f holds=%d", si.name.c_str(), si.x, si.y, holds);
+				if (!holds)
+				{
+					hs.emptiedCorpses.insert(si.name);
+					continue;
+				}
+				if (holds > 0) hs.corpseItems[si.name] = holds;
 				myCorpses[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
-				BotLog(charname, "-", "action=SeeCorpse name=%s size=%g npc=%d", si.name.c_str(), si.size, si.npc);
 			}
 			else
 				addPlayer(si);
@@ -2437,11 +2494,38 @@ namespace
 			return true;
 		}
 		int carried = (int)InventoryItems(st.inventory).size();
-		const int myClass = pp.size() > 58 ? pp[58] : 0, myRace = pp.size() > 57 ? pp[56] | (pp[57] << 8) : 0;
+		const int myRace = pp.size() > 57 ? pp[56] | (pp[57] << 8) : 0;
 		std::set<int> worn;
 		Gear gear;
 		int stowedTo = 0;
 		int equipped = EquipFromPacks(z, charname, st.zone, st.inventory, myClass, myRace, st.myId, worn, gear, stowedTo);
+		// the scrolls bought in town go into the book, as a player does it: on the cursor, then on a free page
+		{
+			std::map<int, std::vector<unsigned char> > items = InventoryItems(st.inventory);
+			int scribed = 0;
+			for (std::map<int, std::vector<unsigned char> >::iterator i = items.begin(); i != items.end() && freePage >= 0; ++i)
+			{
+				int spell = InPacks(i->first) && i->first != stowedTo ? ScrollSpell(&i->second[0], i->second.size()) : 0;
+				if (!spell || !WantsScroll(myClass, myLevel, book, spell))
+					continue;
+				MoveItem(z, (uint32_t)i->first, kCursor);
+				uint32_t m[3] = { (uint32_t)freePage, (uint32_t)spell, 0 };	// MemorizeSpell_Struct: page, spell, 0: into the book
+				z.Send((int16)0x8221, m, sizeof(m));
+				std::vector<Packet*> got = z.Poll(300);
+				DeleteAll(got);
+				BotLog(charname, st.zone, "action=Scribe spell=%s page=%d", FindSpell(myClass, spell)->name, freePage);
+				book.insert(spell);
+				scribed++;
+				for (freePage++; freePage < 256; freePage++)
+				{
+					int sp = pp[1878 + freePage * 2] | (pp[1879 + freePage * 2] << 8);
+					if (!sp || sp == 0xffff) break;
+				}
+				if (freePage >= 256) freePage = -1;
+			}
+			if (scribed)
+				prepareGems();
+		}
 		// without its equipment (on a corpse out of reach) a bot loses to anything near its level: it hunts small prey
 		// where it is bound, near the guards, not at a camp of its level (world.py reads the count too)
 		auto settle = [&]() {
@@ -2568,9 +2652,10 @@ namespace
 			sitting = down;
 			BotLog(charname, st.zone, "action=%s hp=%d%%", down ? "Sit" : "Stand", myHp);
 		};
-		auto cast = [&](int gem, int spell, int mana, int on, const char* spellName, const std::string& onName, const char* why) {
-			if (gem < 0 || myMana < mana || NowMs() < castUntil)
+		auto cast = [&](int gem, const BotSpell* sp, int on, const std::string& onName, const char* why) {
+			if (gem < 0 || !sp || myMana < sp->mana || NowMs() < castReady)
 				return false;
+			const int spell = sp->id;
 			unsigned char c[16];	// CastSpell_Struct: slot, spell, inventory slot (0xffff: a gem), target
 			memset(c, 0, sizeof(c));
 			c[0] = gem;
@@ -2579,13 +2664,14 @@ namespace
 			c[8] = on & 0xff; c[9] = on >> 8;
 			sit(false);
 			z.Send((int16)0x7e21, c, sizeof(c));	// OP_CastSpell
-			castUntil = NowMs() + 3000;	// cast time, then the gem's recast; no moving meanwhile
+			castUntil = NowMs() + sp->castMs + 250;	// no moving meanwhile
+			castReady = castUntil + sp->recoverMs;
 			hs.casts++;
-			BotLog(charname, st.zone, "action=Cast spell=%s target=%s hp=%d%% mana=%d why=%s", spellName, onName.c_str(), myHp, myMana, why);
+			BotLog(charname, st.zone, "action=Cast spell=%s target=%s hp=%d%% mana=%d why=%s", sp->name, onName.c_str(), myHp, myMana, why);
 			return true;
 		};
 		auto castHeal = [&](const char* why) {
-			return cast(healGem, kMinorHealing, kMinorHealingMana, st.myId, "Minor_Healing", charname, why);
+			return cast(healGem, heal, st.myId, charname, why);
 		};
 		// /gsay: the client sends one ChannelMessage per member, its name first, channel 2
 		auto gsay = [&](const std::string& text) {
@@ -2813,6 +2899,9 @@ namespace
 		};
 		// someone is on us: fight back, whatever we were doing (but running away)
 		auto attackedBy = [&](int from) {
+			// naked, a few seconds from our corpse: no blow would help, our equipment will
+			if (state == Recover && worn.size() < 7 && myCorpses.count(target) && fabsf(myCorpses[target].x - meX) < 400 && fabsf(myCorpses[target].y - meY) < 400)
+				return;
 			// (resting, what we ran from is still our target: it caught up)
 			if ((from != target || state == Rest) && state != Fight && state != Flee && state != Dead)
 			{
@@ -2972,13 +3061,13 @@ namespace
 						myMana = m;
 						maxMana = std::max(maxMana, m);
 					}
-					else if (p->opcode == kSpecialMesg && p->size > 4 && castUntil > NowMs()
+					else if (p->opcode == kSpecialMesg && p->size > 4 && castReady > NowMs()
 					         && (std::string((const char*)b + 4, strnlen((const char*)b + 4, p->size - 4)).find("out of range") != std::string::npos
 					             || std::string((const char*)b + 4, strnlen((const char*)b + 4, p->size - 4)).find("Insufficient mana") != std::string::npos))
 					{
 						// the zone refused our spell: wait before trying again (a healer kept recasting)
 						bool range = std::string((const char*)b + 4, strnlen((const char*)b + 4, p->size - 4)).find("range") != std::string::npos;
-						castUntil = NowMs() + 8000;
+						castUntil = NowMs(); castReady = castUntil + 8000;
 						BotLog(charname, st.zone, "action=CastRefused why=%s", range ? "out_of_range" : "mana");
 						if (++castRefusals >= 5)
 							Anomaly(charname, st.zone, "cast_refused", "why=%s in_a_row=%d", range ? "out_of_range" : "mana", castRefusals);
@@ -3157,7 +3246,7 @@ namespace
 						else if (from == leaderName && member)
 						{
 							int lid = playerByName(leaderName);
-							if (text == "assist" && lid && (healGem < 0 || myClass != 2))	// (a cleric only heals; a shaman does both)
+							if (text == "assist" && lid && !cleric)	// (a cleric only heals; a shaman does both)
 							{
 								uint16_t a[2] = { (uint16_t)lid, 0 };	// /assist: the zone answers with the leader's target
 								z.Send((int16)0x0022, a, sizeof(a));
@@ -3302,10 +3391,12 @@ namespace
 						if (id == st.myId)
 						{
 							hs.deaths++;
+							hs.buffUntil.clear();
 							{
 								// the zone names our corpse after the spawn id we had
 								char mine[96];
 								snprintf(mine, sizeof(mine), "%s's corpse%d", charname.c_str(), st.myId);
+								NoteCorpse(st.zone, meX, meY, carried);
 								if (carried) hs.corpseItems[mine] = carried;
 								else hs.emptiedCorpses.insert(mine);	// nothing on it: not worth the walk
 							}
@@ -3520,9 +3611,8 @@ namespace
 			// healer: the lowest group member under 60 %, in range. One who fights too (a shaman) first joins the fight, and in
 			// it heals only as long as that gives back more than the monster takes: two of them healed each other to death,
 			// one of them from 100 units away, and nobody hit
-			const bool cleric = myClass == 2;
 			if (!cleric && state != Fight) healedLast.clear();
-			if (healGem >= 0 && grouped && state != Dead && state != Recover && !downSince && now >= castUntil && (cleric || (state != Approach && state != Flee)))
+			if (healGem >= 0 && grouped && state != Dead && state != Recover && !downSince && now >= castReady && (cleric || (state != Approach && state != Flee)))
 			{
 				int low = myMaxHp ? myHp : 100, lowId = st.myId;
 				std::string lowName = charname;
@@ -3539,12 +3629,12 @@ namespace
 				int under = !cleric && state == Fight ? 40 : 60;
 				if (healedLast.count(lowName) && low <= healedLast[lowName])
 					under = 0;
-				if (low < under && cast(healGem, kMinorHealing, kMinorHealingMana, lowId, "Minor_Healing", lowName, "group member hurt") && !cleric && state == Fight)
+				if (low < under && cast(healGem, heal, lowId, lowName, "group member hurt") && !cleric && state == Fight)
 					healedLast[lowName] = low;
 			}
 			// a healer in a group tells when it needs to meditate, and when it is back (the group waits
 			// for its healer; a nuker out of mana just stops nuking)
-			if (healGem >= 0 && grouped && maxMana > 0)
+			if (cleric && healGem >= 0 && grouped && maxMana > 0)
 			{
 				bool oom = medding.count(charname) > 0;
 				if (!oom && myMana * 100 < maxMana * 30) { medding.insert(charname); gsay("oom, medding"); }
@@ -3602,7 +3692,9 @@ namespace
 				hs.wantTown = true;
 			// no equipment and no corpse to fetch it from: what ten things looted sell for buys a weapon and some armor
 			// (the money is there: at once, for want of a weapon)
-			if (!hs.wantTown && (!worn.count(13) && purse >= 1000 || worn.size() < 7 && hs.items - hs.itemsAtTown >= 10) &&
+			// (or for a spell of its new level, once an hour at most)
+			if (!hs.wantTown && (!worn.count(13) && purse >= 1000 || worn.size() < 7 && hs.items - hs.itemsAtTown >= 10 ||
+			                     worn.size() >= 7 && purse >= 1500 && (!hs.lastTown || now - hs.lastTown > 3600000) && WantsSpells(myClass, myLevel, book)) &&
 			    getenv("EQBOT_TOWN") && (!hs.lastTown || now - hs.lastTown > 1200000))
 			{
 				bool corpse = false;
@@ -3618,20 +3710,39 @@ namespace
 				sit(false);
 				break;
 			}
-			if (toMemorize && !avoided && !downSince && !underAttack && (state == Seek || state == Rest))
+			if (!toMemorize.empty() && !avoided && !downSince && !underAttack && (state == Seek || state == Rest))
 			{
 				sit(true);
 				if (!memorizeSince)
 					memorizeSince = now;
-				else if (now - memorizeSince > 5000)
+				else if (now - memorizeSince > 4000)
 				{
-					uint32_t m[3] = { 0, (uint32_t)toMemorize, 1 };	// MemorizeSpell_Struct: gem, spell, 1: from the book
+					const int gem = toMemorize[0].first;
+					const BotSpell* sp = toMemorize[0].second;
+					uint32_t m[3] = { (uint32_t)gem, (uint32_t)sp->id, 1 };	// MemorizeSpell_Struct: gem, spell, 1: from the book
 					z.Send((int16)0x8221, m, sizeof(m));
-					BotLog(charname, st.zone, "action=Memorize spell=%d gem=0", toMemorize);
-					(toMemorize == kMinorHealing ? healGem : nukeGem) = 0;
-					toMemorize = 0;
+					BotLog(charname, st.zone, "action=Memorize spell=%s gem=%d", sp->name, gem);
+					gems[gem] = sp->id;
+					memorizeSince = 0;
+					prepareGems();
 				}
 				continue;
+			}
+			// the buffs, when nothing presses and the mana is there
+			if (!buffGems.empty() && !avoided && !downSince && !underAttack && now >= castReady && (state == Seek || state == Rest) && myMana * 2 >= maxMana)
+			{
+				bool buffing = false;
+				for (std::map<int, int>::iterator it = buffGems.begin(); it != buffGems.end() && !buffing; ++it)
+				{
+					const BotSpell* sp = FindSpell(myClass, it->first);
+					if (now >= hs.buffUntil[it->first] && cast(it->second, sp, st.myId, charname, "buff"))
+					{
+						hs.buffUntil[it->first] = now + (sp->minutes - 1) * 60000L;
+						buffing = true;
+					}
+				}
+				if (buffing)
+					continue;
 			}
 			if (!avoided && !downSince) switch (state)
 			{
@@ -3848,20 +3959,20 @@ namespace
 					Anomaly(charname, st.zone, "unreachable", "target=%s(%d) at=%.0f,%.0f me=%.0f,%.0f", m.name.c_str(), target, m.x, m.y, meX, meY);
 					skip.insert(target); setState(Seek, "too long to reach"); break;
 				}
-				if (state == Fight && now - std::max(stateSince, lastHitDealt) > 30000 && !(member && nukeGem >= 0))
+				if (state == Fight && now - std::max(stateSince, lastHitDealt) > 30000 && !(member && wizard))
 				{
 					Anomaly(charname, st.zone, "no_hit", "target=%s(%d) level=%d dist=%.1f too_far=%d cant_see=%d",
 					        m.name.c_str(), target, m.level, sqrtf((m.x - meX) * (m.x - meX) + (m.y - meY) * (m.y - meY)), tooFar, cantSee);
 					attack(false); skip.insert(target); setState(Seek, "no hit in 30 s"); break;
 				}
-				if (member && nukeGem >= 0)
+				if (member && wizard && nukeGem >= 0)
 				{
 					// a wizard stays back and nukes, once the tank holds the mob (hurt, or 5 s into the fight)
 					if (walkTo(m.x, m.y, m.z, step, 30))
 					{
 						if (state == Approach) { fightHits = 0; setState(Fight, "in range"); }
 						if (m.hp < 95 || now - stateSince > 5000)
-							cast(nukeGem, kFrostBolt, kFrostBoltMana, target, "Frost_Bolt", m.name, "assist");
+							cast(nukeGem, nuke, target, m.name, "assist");
 					}
 					break;
 				}
@@ -3873,7 +3984,7 @@ namespace
 				// a heal in the fight costs the swings of its cast: worth it while it gives back more than the mob takes.
 				// When the last one did not, we swing (two bots healed themselves to death against a giant moccasin)
 				if (state == Fight && target != healsOn) { healsOn = target; healedAt = -1; }
-				if (state == Fight && myMaxHp && myHp < 50 && now >= castUntil && myHp > healedAt)
+				if (state == Fight && myMaxHp && myHp < 50 && now >= castReady && myHp > healedAt)
 				{
 					int before = myHp;
 					if (castHeal("fighting")) { healedAt = before; break; }
@@ -3892,6 +4003,10 @@ namespace
 					setState(Flee, helped ? "the others have it" : "losing");
 					break;
 				}
+				// a nuke between the swings; a member lets its leader draw the monster first
+				if (state == Fight && nuke && now >= castReady && !closeIn && !backOff && NukeNow(*nuke, heal, myMana, m.hp, ConsGreen(myLevel, m.level)) &&
+				    (!member || m.hp < 95 || attackers.count(target)) && cast(nukeGem, nuke, target, m.name, "fighting"))
+					break;
 				if (closeIn)
 				{
 					// the zone says we are out of reach: step closer
@@ -3987,7 +4102,8 @@ namespace
 				sit(true);	// sitting is also how a caster meditates
 				bool healed = myMaxHp ? myHp >= 95 : now - stateSince > 20000;
 				// a caster waits for its mana too, while it still comes back
-				if ((healGem >= 0 || nukeGem >= 0) && myMana < maxMana && now - std::max(lastManaRise, stateSince) < 30000)
+				// (who fights with a weapon too, only for some of it: it comes back slowly)
+				if ((healGem >= 0 || nukeGem >= 0) && myMana * 100 < maxMana * (cleric || wizard ? 100 : 50) && now - std::max(lastManaRise, stateSince) < 30000)
 					healed = false;
 				if (medding.count(charname))
 					healed = false;	// said "oom": rest until "ready"
@@ -4043,6 +4159,7 @@ namespace
 							hs.corpseDrink.clear();
 						}
 						hs.recovered++;
+						NoteCorpse(st.zone, c.x, c.y, 0);
 						hs.emptiedCorpses.insert(c.name);
 						recovering.clear();
 						myCorpses.erase(target);
@@ -4612,6 +4729,10 @@ namespace
 			if (early[i]->opcode == (int16)0xf520 && early[i]->size >= 12 && (early[i]->pBuffer[4] | (early[i]->pBuffer[5] << 8)) == 16 && st.myId == 0)
 				st.myId = early[i]->pBuffer[8] | (early[i]->pBuffer[9] << 8);
 		DeleteAll(early);
+		const int townClass = pp.size() > 58 ? pp[58] : 0, townLevel = pp.size() > 60 ? pp[60] : 1;
+		std::set<int> book;	// the spells we know, and those we buy here
+		for (int k = 0; k < 256 && pp.size() >= 2406; k++)
+			book.insert(pp[1878 + k * 2] | (pp[1879 + k * 2] << 8));
 		// what to sell: the packs (22-29) and what is in bags (250-329), but the bags, food (14) and drink (15)
 		std::vector<int> toSell;
 		bool haveFood = false, haveDrink = false;
@@ -4624,6 +4745,8 @@ namespace
 			if (!InPacks(i->first)) continue;
 			if (type == 14) haveFood = true;
 			else if (type == 15) haveDrink = true;
+			else if (WantsScroll(townClass, townLevel, book, ScrollSpell(&i->second[0], i->second.size())))
+				;	// (not scribed yet)
 			else if (i->second[129] != 1) toSell.push_back(i->first);	// the bags stay: they are the packs' room
 		}
 		std::vector<SpawnInfo> merchants;
@@ -4683,7 +4806,7 @@ namespace
 		{
 			const SpawnInfo& mer = merchants[m];
 			// the errands are done, but for the clothes: only a merchant known for them, and with some money
-			if (didSell && haveFood && haveDrink && (rank(mer) == prefer.size() || (EmptyBuySlots(worn) == 0 && !WantsWeapon(power, purse)) || purse < 100))
+			if (didSell && haveFood && haveDrink && (rank(mer) == prefer.size() || (EmptyBuySlots(worn) == 0 && !WantsWeapon(power, purse) && !WantsSpells(townClass, townLevel, book)) || purse < 100))
 				break;
 			if (visited >= 6 && rank(mer) == prefer.size())
 				break;
@@ -4728,6 +4851,7 @@ namespace
 			int foodSlot = -1, drinkSlot = -1, foodCost = 0x7fffffff, drinkCost = 0x7fffffff, foodItem = 0, drinkItem = 0;
 			float asks = 1;	// what the merchant multiplies the prices by (charisma, standing), and divides them by when it buys
 			std::vector<Offer> offers;
+			std::vector<std::pair<Offer, int> > scrolls;	// and the spell each holds
 			for (size_t i = 0; i < shop.size(); i++)
 			{
 				const Packet* p = shop[i];
@@ -4744,6 +4868,9 @@ namespace
 				int slot = (short)(it[134] | (it[135] << 8)), nr = it[130] | (it[131] << 8);
 				if (type == 14 && cost > 0 && cost < foodCost) { foodCost = cost; foodSlot = slot; foodItem = nr; }
 				if (type == 15 && cost > 0 && cost < drinkCost) { drinkCost = cost; drinkSlot = slot; drinkItem = nr; }
+				int spell = ScrollSpell(it, p->size - 5);
+				if (spell && cost > 0)
+					scrolls.push_back(std::make_pair(Offer{ slot, nr, cost, 0 }, spell));
 				if (CanWear(it, 220, myClass, myRace))
 				{
 					Offer o = { slot, nr, cost, 0, WeaponPower(it, 220) };
@@ -4883,6 +5010,16 @@ namespace
 			{
 				BotLog(charname, st.zone, "action=NewWeapon item=%d power=%.0f>%.0f", offers[better].item, power, offers[better].power);
 				power = offers[better].power;
+				bought++;
+			}
+			// and the spells of our level: a third of the purse at most for one
+			for (size_t k = 0; k < scrolls.size() && !g_leave; k++)
+			{
+				int cost = (int)(scrolls[k].first.cost * asks + 1), spell = scrolls[k].second;
+				if (cost > purse / 3 || !WantsScroll(townClass, townLevel, book, spell) || !buy(scrolls[k].first.shopSlot, scrolls[k].first.item, "spell", one, 1))
+					continue;
+				BotLog(charname, st.zone, "action=NewSpell spell=%s", FindSpell(townClass, spell)->name);
+				book.insert(spell);
 				bought++;
 			}
 			z->Send(0x3720, 0, 0);	// OP_ShopEnd: close the window
