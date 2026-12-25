@@ -150,11 +150,12 @@ inline int SoloMax(int myLevel, bool nukes = false)
 	return myLevel <= 5 ? myLevel : myLevel - (nukes ? 1 : 2);
 }
 
-// Is a corpse of ours worth the walk? Our equipment is (12 to 15 things, and the packs), three rat whiskers are not: dressed
-// again, a bot crossed the kobolds' camp for a corpse with two things on it, and lost everything a second time.
-inline bool CorpseWorth(int holds, float distance)
+// Is a corpse of ours worth the walk? Without equipment, the one that has it (12 to 15 things, and the packs) from anywhere;
+// dressed again, only what lies around: a bot crossed the kobolds' camp for a corpse with two things on it, and lost
+// everything a second time. Three rat whiskers, only next to us.
+inline bool CorpseWorth(int holds, float distance, bool dressed)
 {
-	return holds >= 6 || (holds > 0 && distance < 300);
+	return holds > 0 && distance < (holds < 6 ? 300 : dressed ? 1000 : 1e9f);
 }
 
 #endif

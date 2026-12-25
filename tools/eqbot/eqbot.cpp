@@ -3058,7 +3058,7 @@ namespace
 		};
 		auto holdsOf = [&](const Mobile& c) { return hs.corpseItems.count(c.name) ? hs.corpseItems[c.name] : 8; };	// (8: from an earlier session, unknown)
 		auto worthIt = [&](const Mobile& c) {
-			return !hs.emptiedCorpses.count(c.name) && CorpseWorth(holdsOf(c), sqrtf((c.x - meX) * (c.x - meX) + (c.y - meY) * (c.y - meY)));
+			return !hs.emptiedCorpses.count(c.name) && CorpseWorth(holdsOf(c), sqrtf((c.x - meX) * (c.x - meX) + (c.y - meY) * (c.y - meY)), worn.size() >= 7 && worn.count(13));
 		};
 		// someone is on us: fight back, whatever we were doing (but running away)
 		auto attackedBy = [&](int from) {
