@@ -1598,6 +1598,157 @@ namespace
 		return failures ? 1 : 0;
 	}
 
+	// eqbot wield: a weapon taken back from our corpse hits like a weapon. The zone put it in the hand, but melee read
+	// the one it knew at zone-in, none: bare hands until the next zone. GM account; the character dies.
+	int Wield(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname)
+	{
+		const int weapon = getenv("EQBOT_WEAPON") ? atoi(getenv("EQBOT_WEAPON")) : 11924;	// a slashing one any class wields
+		auto nothing = [](const std::vector<Packet*>&) { return false; };
+		std::vector<Packet*> got;
+		{
+			EqSession z;
+			ZoneState st;
+			if (!EnterZone(host, user, pass, charname, z, st))
+				return 1;
+			Say(z, charname, "#clearcursor");
+			DeleteAll(got = Collect(z, 1500, nothing));
+			Say(z, charname, "#si " + std::to_string(weapon));
+			got = Collect(z, 30000, [](const std::vector<Packet*>& g) { return SummonedItemId(g) != 0; });
+			bool summoned = SummonedItemId(got) == weapon, died = false;
+			DeleteAll(got);
+			MoveItem(z, kCursor, 13);
+			DeleteAll(got = Collect(z, 1500, nothing));
+			uint16_t self[2] = { (uint16_t)st.myId, 0 };
+			z.Send(kClientTarget, self, sizeof(self));
+			for (int cast = 0; cast < 5 && !died; cast++)	// Cazic Touch, it can be resisted
+			{
+				Say(z, charname, "#castspell 982");
+				got = Collect(z, 5000, [&](const std::vector<Packet*>& g) {
+					for (size_t i = 0; i < g.size(); i++)
+						if (g[i]->opcode == kDeath && g[i]->size >= 2 && (g[i]->pBuffer[0] | (g[i]->pBuffer[1] << 8)) == st.myId)
+							died = true;
+					return died; });
+				DeleteAll(got);
+			}
+			Step(summoned && died, "die, weapon in hand", !summoned ? "the weapon was not summoned" : died ? "dead" : "not killed by #castspell 982");
+			z.Disconnect();
+			if (!summoned || !died)
+				return 1;
+		}
+		EqSession z;
+		ZoneState st;
+		bool in = false;
+		for (int i = 0; i < 6 && !in; i++)	// (World holds the last session for a while)
+		{
+			std::this_thread::sleep_for(std::chrono::seconds(20));
+			st = ZoneState();
+			in = EnterZone(host, user, pass, charname, z, st);
+		}
+		if (!in)
+			return 1;
+		failures = 0;	// (those of the logins refused meanwhile)
+		std::vector<SpawnInfo> spawns = DecodeSpawns(st.spawnPackets);
+		for (size_t i = 0; i < st.newSpawnPackets.size(); i++)
+		{
+			std::vector<unsigned char> d = st.newSpawnPackets[i];
+			Decrypt(d, 0, 0x65e7, 9, 13, false);
+			spawns.push_back(ParseSpawn(&d[4]));
+		}
+		g_spawns = &spawns;
+		// every corpse of ours: the last one holds the weapon
+		int inHand = 0, onCorpses = 0;
+		for (size_t i = 0; i < spawns.size(); i++)
+		{
+			if (spawns[i].name.compare(0, charname.size() + 2, charname + "'s") != 0)
+				continue;
+			uint32_t corpse = spawns[i].id;
+			z.Send(0x4e20, &corpse, sizeof(corpse));	// OP_LootRequest
+			got = Collect(z, 3000, nothing);
+			for (size_t k = 0; k < got.size(); k++)
+				if (got[k]->opcode == (int16)0x5220 && got[k]->size >= 136)	// ItemOnCorpse
+				{
+					unsigned char li[16];	// LootingItem_Struct: corpse, us, slot, 1: into the packs, or on
+					memset(li, 0, sizeof(li));
+					memcpy(li, &corpse, 4);
+					li[4] = st.myId & 0xff; li[5] = st.myId >> 8;
+					li[8] = got[k]->pBuffer[134]; li[9] = got[k]->pBuffer[135];
+					li[12] = 1;
+					z.Send((int16)0xa020, li, sizeof(li));
+					onCorpses++;
+				}
+			DeleteAll(got);
+			got = Collect(z, 2000, nothing);
+			for (size_t k = 0; k < got.size(); k++)
+				if (got[k]->opcode == (int16)0x3120 && got[k]->size >= 136 && (got[k]->pBuffer[134] | (got[k]->pBuffer[135] << 8)) == 13)
+					inHand = got[k]->pBuffer[130] | (got[k]->pBuffer[131] << 8);
+			DeleteAll(got);
+			z.Send(0x4f20, &corpse, sizeof(corpse));	// OP_EndLootRequest
+			DeleteAll(got = Collect(z, 1000, nothing));
+		}
+		char b[160];
+		snprintf(b, sizeof(b), "%d things on our corpses, item %d in the hand (want %d)", onCorpses, inHand, weapon);
+		Step(inHand == weapon, "weapon taken back", b);
+		// something to hit, next to us
+		Say(z, charname, "#invul 1");
+		Say(z, charname, "#spawn Wieldtest 1 1 0 3000 - 1");	// name race level material hp gender class
+		int prey = 0;
+		DeleteAll(got = Collect(z, 10000, [&](const std::vector<Packet*>&) {
+			for (size_t i = 0; i < spawns.size(); i++)
+				if (spawns[i].name.compare(0, 9, "Wieldtest") == 0)
+					prey = spawns[i].id;
+			return prey != 0; }));
+		std::map<int, int> types;
+		std::string said;
+		if (prey)
+		{
+			uint16_t aim[2] = { (uint16_t)prey, 0 };
+			z.Send(kClientTarget, aim, sizeof(aim));
+			Say(z, charname, "#loc");
+			std::string where;
+			DeleteAll(got = Collect(z, 5000, [&](const std::vector<Packet*>& g) { return HasText(g, "s Location:", &where); }));
+			float px = 0, py = 0, pz = 0;
+			size_t at = where.find("Location:");
+			if (at != std::string::npos)
+				sscanf(where.c_str() + at + 9, " %f, %f, %f", &px, &py, &pz);
+			unsigned char u[15];
+			memset(u, 0, sizeof(u));
+			short y = (short)py, x = (short)(px + 2), zz = (short)(pz * 10);
+			memcpy(u + 5, &y, 2); memcpy(u + 7, &x, 2); memcpy(u + 9, &zz, 2);
+			u[3] = HeadingTowards(x, y, px, py);
+			z.Send(kClientUpdate, u, sizeof(u));
+			uint32_t on = 1, off = 0;
+			z.Send(kAutoAttack, &on, sizeof(on));
+			got = Collect(z, 25000, [&](const std::vector<Packet*>& g) {
+				types.clear();
+				int n = 0;
+				for (size_t i = 0; i < g.size(); i++)
+					if (g[i]->opcode == kAction && g[i]->size >= 16 && (g[i]->pBuffer[0] | (g[i]->pBuffer[1] << 8)) == prey &&
+					    (g[i]->pBuffer[4] | (g[i]->pBuffer[5] << 8)) == st.myId)
+						{ types[g[i]->pBuffer[8]]++; n++; }
+				return n >= 4; });
+			said = LastTexts(got, 3);
+			DeleteAll(got);
+			z.Send(kAutoAttack, &off, sizeof(off));
+			Say(z, charname, "#kill");
+		}
+		std::string seen;
+		for (std::map<int, int>::iterator it = types.begin(); it != types.end(); ++it)
+		{
+			snprintf(b, sizeof(b), "%s0x%02x x%d", seen.empty() ? "" : ", ", it->first, it->second);
+			seen += b;
+		}
+		Step(types.count(0x01) && !types.count(0x04), "it hits like a weapon", !prey ? "nothing to hit: not spawned" : types.empty() ? "no blow: " + said
+			: "attack types " + seen + " (0x01 slash, 0x04 punch)");
+		Say(z, charname, "#invul 0");
+		MoveItem(z, 13, kCursor);
+		z.Poll(500);
+		MoveItem(z, kCursor, kDestroy);
+		DeleteAll(got = Collect(z, 1500, nothing));
+		g_spawns = 0;
+		z.Disconnect();
+		return failures ? 1 : 0;
+	}
+
 	// ---- walk: a bot that walks waypoints (bots milestone 1, docs/bots-design.md) ----
 
 	struct Waypoint { float x, y, z; };
@@ -5077,6 +5228,7 @@ namespace
 		                "       eqbot create <login-host> <user> <password> <character>\n"
 		                "       eqbot play   <login-host> <user> <password> <character>\n"
 		                "       eqbot test   <login-host> <user> <password> <character>\n"
+		                "       eqbot wield  <login-host> <user> <password> <character>\n"
 		                "       eqbot walk   <login-host> <user> <password> <character> <waypoints file> [seconds=60]\n"
 		                "       eqbot hunt   <login-host> <user> <password> <character> [seconds=300]\n"
 		                "       eqbot cast   <login-host> <user> <password> <character> <gem> <spell id>\n"
@@ -5095,6 +5247,8 @@ int main(int argc, char** argv)
 		return Play(argv[2], argv[3], argv[4], argv[5]);
 	if (argc >= 6 && std::string(argv[1]) == "test")
 		return Test(argv[2], argv[3], argv[4], argv[5]);
+	if (argc >= 6 && std::string(argv[1]) == "wield")
+		return Wield(argv[2], argv[3], argv[4], argv[5]);
 	if (argc >= 7 && std::string(argv[1]) == "travel")
 		return Travel(argv[2], argv[3], argv[4], argv[5], argv[6], argc > 7 ? argv[7] : "../botd/paths/zonelines.tsv");
 	if (argc >= 8 && std::string(argv[1]) == "tell")
