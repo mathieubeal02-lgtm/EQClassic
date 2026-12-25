@@ -144,10 +144,18 @@ inline bool WorthInviting(int myLevel, const std::string& me, int size, int want
 }
 
 // The highest level a bot takes on alone. From level 6, two below: at level 8 it lost both its fights with level 8 giant
-// moccasins and most of those with level 7 kobolds; at level 9 it wins against the kobolds.
-inline int SoloMax(int myLevel)
+// moccasins and most of those with level 7 kobolds; at level 9 it wins against the kobolds. One below with a spell that hits.
+inline int SoloMax(int myLevel, bool nukes = false)
 {
-	return myLevel <= 5 ? myLevel : myLevel - 2;
+	return myLevel <= 5 ? myLevel : myLevel - (nukes ? 1 : 2);
+}
+
+// Is a corpse of ours worth the walk? Without equipment, the one that has it (12 to 15 things, and the packs) from anywhere;
+// dressed again, only what lies around: a bot crossed the kobolds' camp for a corpse with two things on it, and lost
+// everything a second time. Three rat whiskers, only next to us.
+inline bool CorpseWorth(int holds, float distance, bool dressed)
+{
+	return holds > 0 && distance < (holds < 6 ? 300 : dressed ? 1000 : 1e9f);
 }
 
 #endif

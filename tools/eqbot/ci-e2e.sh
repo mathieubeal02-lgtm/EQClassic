@@ -141,4 +141,7 @@ if [ -z "$before" ] || [ "$before" != "$after" ]; then
   echo "position changed by a session that did not move: '$before', then '$after'"
   exit 1
 fi
+echo "-- a weapon taken back from our corpse hits like a weapon"
+sleep 5
+"$EQBOT" wield 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
 echo "== end-to-end OK"

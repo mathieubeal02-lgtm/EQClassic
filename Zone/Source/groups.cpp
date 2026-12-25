@@ -319,7 +319,8 @@ void Group::ChangeLeader(char* member, bool leftgame){
 	}
 
 	// Flag so old leader doesn't disband the group, the client sends a disband packet to server for some reason.
-	this->ignoreNextDisband = true;
+	// (Not when it left the game: it sends nothing, and the next real disband was ignored: two members stuck together)
+	this->ignoreNextDisband = !leftgame;
 }
 
 //////////////////////////////////////////////////////////////////////

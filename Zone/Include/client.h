@@ -261,6 +261,7 @@ public:
 	uint8 GetInstrumentModByType(uint8 instruType); // Pinedepain // Return the instrument modifier according to the type instruType
 	void  SetInstrumentModByType(uint8 instruType,uint8 mod); // Pinedepain // Set the instrument modifier to mod for the type instruType
 	void  ResetAllInstrumentMod(void); // Pinedepain // Reset all the instrument modifiers (set everything to 0)
+	void  RefreshWielded(int32 slotid);	// a hand (slot 13 or 14) holds something else: melee reads weapon1 and weapon2, not the profile
 	void  UpdateInstrumentMod(void); // Pinedepain // Update the client's instrument modifier according to weapon1 and weapon2 (Item_Struct*)
 	bool  HasRequiredInstrument(int16 spell_id); // Pinedepain // Return true if the bard has the correct instrument to sing the current song, else false
 	int8  GetInstrumentModAppliedToSong(Spell* spell); // Pinedepain // Return the instrument mod applied to this song (spell_id)

@@ -89,6 +89,8 @@ class Step:
         self.npc = f[2] if len(f) > 2 and f[2] != '-' else ''
         self.camp = f[3] if len(f) > 3 and f[3] != '-' else ''
         self.party = int(f[4]) if len(f) > 4 and f[4] != '-' else 0	# the bots of this camp hunt in groups of up to so many
+        self.party_camp = f[5] if len(f) > 5 and f[5] != '-' else ''	# a full group goes there, too hard for one
+        self.party_level = int(f[6]) if len(f) > 6 else 1	# from this level
 
 
 class Bot:
@@ -190,9 +192,12 @@ class World:
         # its camp: a point of the ladder, or where the bot is bound. Awake in another zone, it stops (code 3)
         env = dict(os.environ, EQBOT_LFG='1', EQBOT_CAMP=step.zone + (':' + step.camp if step.camp else ''))
         env['EQBOT_CORPSES'] = os.path.join(self.logs, bot.name + '.corpses')	# what its corpses hold, kept between sessions
-        env.pop('EQBOT_PARTY', None)
-        if step.party > 1:
+        for k in ('EQBOT_PARTY', 'EQBOT_PARTY_CAMP', 'EQBOT_PARTY_LEVEL'):
+            env.pop(k, None)
+        if step.party > 1 and bot.level >= step.party_level:
             env['EQBOT_PARTY'] = str(step.party)
+            if step.party_camp:
+                env['EQBOT_PARTY_CAMP'], env['EQBOT_PARTY_LEVEL'] = step.party_camp, str(step.party_level)
         if step.town:
             env['EQBOT_TOWN'] = step.town
         if step.npc:

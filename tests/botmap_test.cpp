@@ -192,6 +192,10 @@ int main()
 	EXPECT(CommonName("a_rat") && CommonName("giant_water_moccasin") && !CommonName("Gwynn_Marthank") && !CommonName(""));
 	EXPECT(TeamPrey(8, 8) && TeamPrey(8, 7) && !TeamPrey(8, 6) && TeamPrey(7, 8));
 	EXPECT(SoloMax(1) == 1 && SoloMax(5) == 5 && SoloMax(6) == 4 && SoloMax(9) == 7);
+	EXPECT(SoloMax(5, true) == 5 && SoloMax(8, true) == 7);
+	// our corpse: the equipment from anywhere, three odds and ends only next to us, an empty one never
+	EXPECT(CorpseWorth(23, 4000, false) && !CorpseWorth(3, 1500, false) && CorpseWorth(3, 100, false) && !CorpseWorth(0, 10, false));
+	EXPECT(!CorpseWorth(56, 4000, true) && CorpseWorth(23, 700, true) && !CorpseWorth(3, 700, true) && CorpseWorth(3, 100, true));	// dressed again
 	{
 		float tx = 0, ty = 0;
 		EXPECT(PassRound(0, 0, 1000, 0, 200, 30, tx, ty) && fabsf(tx - 200) < 0.01f && ty < -80);	// on our left: by its right
