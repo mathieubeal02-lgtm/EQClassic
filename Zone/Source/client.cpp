@@ -1956,6 +1956,18 @@ void Client::RemoveOneCharge(uint32 slotid, bool deleteItemOnLastCharge)
 	}
 }
 
+void Client::RefreshWielded(int32 slotid)
+{
+	if (slotid == 13)
+		weapon1 = Database::Instance()->GetItem(pp.inventory[13]);
+	else if (slotid == 14)
+		weapon2 = Database::Instance()->GetItem(pp.inventory[14]);
+	else
+		return;
+	if (IsBard())
+		UpdateInstrumentMod();
+}
+
 void Client::DeleteItemInInventory(uint32 slotid)	
 {
 	const ItemInst* itemToDelete =  new ItemInst( GetItemAt(slotid), 0);
@@ -1967,6 +1979,7 @@ void Client::DeleteItemInInventory(uint32 slotid)
 		pp.inventory[slotid] = 0xFFFF;
 		charges=pp.invItemProprieties[slotid].charges;
 		pp.invItemProprieties[slotid].charges=0;
+		RefreshWielded(slotid);
 	}
 	else if (slotid >= 250 && slotid <= 329) // Main inventory's containers
 	{
@@ -2279,6 +2292,7 @@ bool Client::PutItemInInventory(int16 slotid, Item_Struct* item, sint8 charges) 
 	if (slotid <= 29){
 		pp.inventory[slotid] = item->item_nr;
 		pp.invItemProprieties[slotid].charges = charges;
+		RefreshWielded(slotid);	// (a weapon taken back from our corpse hit like bare hands until the next zone)
 	}
 	else if (slotid >= 250 && slotid <= 329){
 		pp.containerinv[slotid-250] = item->item_nr;

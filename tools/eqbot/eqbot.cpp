@@ -2470,6 +2470,12 @@ namespace
 		// camp for groups (EQBOT_PARTY=<size>), another hunter, and hunts on its own again once it is out of the group.
 		const bool joins = getenv("EQBOT_LFG") && !bornMember && invitees.empty();
 		const int party = joins && getenv("EQBOT_PARTY") ? atoi(getenv("EQBOT_PARTY")) : 0;
+		// A camp too hard for one (EQBOT_PARTY_CAMP=x,y,z, from level EQBOT_PARTY_LEVEL): the group forms at everyone's camp,
+		// goes there once it is full, and comes back when only one is left
+		const int partyLevel = getenv("EQBOT_PARTY_LEVEL") ? atoi(getenv("EQBOT_PARTY_LEVEL")) : 1;
+		float partyX = 0, partyY = 0, partyZ = 0;
+		const bool partyCamp = party > 1 && getenv("EQBOT_PARTY_CAMP") && sscanf(getenv("EQBOT_PARTY_CAMP"), "%f,%f,%f", &partyX, &partyY, &partyZ) == 3;
+		bool atParty = false;
 		bool member = bornMember;
 		long leaderLostAt = 0;
 		std::map<std::string, int> healedLast;	// who we healed in this fight, and their health then
@@ -2531,6 +2537,7 @@ namespace
 		auto settle = [&]() {
 			bool bare = worn.size() < 7 && hs.homeSet;	// (a bot that lost nothing wears 12 to 15 things)
 			campX = bare ? hs.homeX : hs.campX; campY = bare ? hs.homeY : hs.campY; campZ = bare ? hs.homeZ : hs.campZ;
+			if (atParty) { campX = partyX; campY = partyY; campZ = partyZ; }
 			roamX = campX; roamY = campY;
 			BotLog(charname, st.zone, "action=Worn count=%d camp=%.0f,%.0f,%.0f", (int)worn.size(), campX, campY, campZ);
 		};
@@ -2833,6 +2840,7 @@ namespace
 		long approachMs = 60000;
 		long lastThrough = 0;
 		std::set<int> fledFrom;	// the ones too strong for us we ran from already
+		std::set<int> ranFrom;	// the ones we left to those who fought them with us
 		std::set<int> beatenBy;	// the ones we lost to in this life and could not shake off: counted once, and no second flight
 		BotLog(charname, st.zone, "action=Map loaded=%d", map.Loaded() ? 1 : 0);
 		// a bot that touched a zone line and did not follow keeps the other zone's coordinates in its profile:
@@ -2897,10 +2905,16 @@ namespace
 			z.Send((int16)0x4020, gi, sizeof(gi));
 			BotLog(charname, st.zone, "action=Invite name=%s", n.c_str());
 		};
+		auto holdsOf = [&](const Mobile& c) { return hs.corpseItems.count(c.name) ? hs.corpseItems[c.name] : 8; };	// (8: from an earlier session, unknown)
+		auto worthIt = [&](const Mobile& c) {
+			return !hs.emptiedCorpses.count(c.name) && CorpseWorth(holdsOf(c), sqrtf((c.x - meX) * (c.x - meX) + (c.y - meY) * (c.y - meY)));
+		};
 		// someone is on us: fight back, whatever we were doing (but running away)
 		auto attackedBy = [&](int from) {
-			// naked, a few seconds from our corpse: no blow would help, our equipment will
-			if (state == Recover && worn.size() < 7 && myCorpses.count(target) && fabsf(myCorpses[target].x - meX) < 400 && fabsf(myCorpses[target].y - meY) < 400)
+			// naked, a few seconds from our corpse: no blow would help, our equipment will. Already taking it back: three
+			// seconds, and it is done (a bot turned to fight with the corpse still open, and died there five times)
+			if (state == Recover && myCorpses.count(target) &&
+			    (!myCorpses[target].alive || (worn.size() < 7 && fabsf(myCorpses[target].x - meX) < 400 && fabsf(myCorpses[target].y - meY) < 400)))
 				return;
 			// (resting, what we ran from is still our target: it caught up)
 			if ((from != target || state == Rest) && state != Fight && state != Flee && state != Dead)
@@ -3025,7 +3039,7 @@ namespace
 							faction.erase(si.id);
 							attackers.erase(si.id);	// the zone gives a dead one's id to the next spawn
 							fledFrom.erase(si.id);
-							beatenBy.erase(si.id);
+							beatenBy.erase(si.id); ranFrom.erase(si.id);
 						}
 					}
 					else if (p->opcode == (int16)0xb220 && p->size >= 12)	// SpawnHPUpdate: id, cur, max
@@ -3417,7 +3431,7 @@ namespace
 						else if (mobs.count(id))
 						{
 							mobs[id].alive = false;
-							beatenBy.erase(id);
+							beatenBy.erase(id); ranFrom.erase(id);
 							if (id == target && state != Dead && member)
 							{
 								// the leader loots; a member goes back to following
@@ -3585,12 +3599,19 @@ namespace
 						if (members.empty()) { grouped = false; leaderName.clear(); }
 					}
 				}
-				if (party > 1 && !member && !underAttack && !hs.wantTown && (state == Seek || state == Rest) && worn.size() >= 7 &&
+				const bool go = partyCamp && grouped && IsBotName(leaderName) && worn.size() >= 7 && (int)members.size() + 1 >= (atParty ? 2 : party);
+				if (go != atParty)
+				{
+					atParty = go;
+					BotLog(charname, st.zone, "action=PartyCamp go=%d size=%d leader=%s", go, (int)members.size() + 1, leaderName.empty() ? "-" : leaderName.c_str());
+					settle();
+				}
+				if (party > 1 && !member && !underAttack && !hs.wantTown && (state == Seek || state == Rest) && worn.size() >= 7 && myLevel >= partyLevel &&
 				    fabsf(meX - campX) < campRadius && fabsf(meY - campY) < campRadius)
 					for (std::map<int, Mobile>::iterator it = players.begin(); it != players.end(); ++it)
 					{
 						const Mobile& p = it->second;
-						if (it->first == st.myId || !p.alive || !IsBotName(p.name) || members.count(p.name) || now - lastInvite[p.name] < 30000 ||
+						if (it->first == st.myId || !p.alive || !IsBotName(p.name) || members.count(p.name) || now - lastInvite[p.name] < 30000 || p.level < partyLevel ||
 						    fabsf(p.x - campX) > campRadius || fabsf(p.y - campY) > campRadius ||
 						    !WorthInviting(myLevel, charname, (int)members.size() + 1, party, p.level, p.name,
 						                   sqrtf((p.x - meX) * (p.x - meX) + (p.y - meY) * (p.y - meY))))
@@ -3699,7 +3720,7 @@ namespace
 			{
 				bool corpse = false;
 				for (std::map<int, Mobile>::iterator it = myCorpses.begin(); it != myCorpses.end(); ++it)
-					corpse = corpse || !hs.emptiedCorpses.count(it->second.name);
+					corpse = corpse || worthIt(it->second);
 				hs.wantTown = !corpse;
 			}
 			if (hs.wantTown && !member && !underAttack && state == Seek && myMaxHp && myHp < 90)
@@ -3766,8 +3787,8 @@ namespace
 				int corpseId = 0, corpseHolds = -1;
 				for (std::map<int, Mobile>::iterator it = myCorpses.begin(); it != myCorpses.end(); ++it)
 				{
-					int holds = hs.corpseItems.count(it->second.name) ? hs.corpseItems[it->second.name] : 8;	// (from an earlier session: unknown)
-					if (holds <= corpseHolds)
+					int holds = holdsOf(it->second);
+					if (holds <= corpseHolds || !worthIt(it->second))
 						continue;
 					// grouped, only a corpse near the leader: nobody goes alone across the zone
 					int lid = member && grouped ? playerByName(leaderName) : 0;
@@ -3839,8 +3860,8 @@ namespace
 					// hurt: someone's fight. We help bots with one of our level (or one above), as long as they are not enough
 					bool team = !member && alone && TeamPrey(myLevel, m.level);
 					int on = m.hp < 100 ? fightersOn(it->first) : 0;
-					int mates = alone && m.hp >= 100 && m.level > SoloMax(myLevel) && m.level <= maxPrey + 1 ? matesNear(it->first) : 0;
-					if (alone && m.hp >= 100 && m.level > SoloMax(myLevel) && !mates)
+					int mates = alone && m.hp >= 100 && m.level > SoloMax(myLevel, nuke != 0) && m.level <= maxPrey + 1 ? matesNear(it->first) : 0;
+					if (alone && m.hp >= 100 && m.level > SoloMax(myLevel, nuke != 0) && !mates)
 						continue;
 					// (three of us take on one of a level above: the giant moccasins where nobody is over level 7)
 					if (m.level > maxPrey + (on || mates > 1 ? 1 : 0) || (m.hp < 100 && (!team || on < 1 || on >= kFighters)))
@@ -3992,7 +4013,8 @@ namespace
 				// others hit it too and it has chosen us: run, they finish it behind our back (a bot stood there and died
 				// with two others on the monster)
 				bool helped = state == Fight && myMaxHp && myHp < 30 && m.hp > 5 && underAttack && fightersOn(target) > 0;
-				if (helped || (state == Fight && myHp < 20 && m.hp > 50 && myMaxHp && beatenBy.insert(target).second))
+				// (once: it runs as fast as we do, and a bot ran from the same moccasin three times without a blow in between)
+				if (helped ? ranFrom.insert(target).second : (state == Fight && myHp < 20 && m.hp > 50 && myMaxHp && beatenBy.insert(target).second))
 				{
 					float dx = meX - m.x, dy = meY - m.y, d = sqrtf(dx * dx + dy * dy) + 0.01f;
 					fleeX = meX + dx / d * 150;

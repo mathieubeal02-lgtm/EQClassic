@@ -1570,26 +1570,10 @@ void Client::ProcessOP_MoveItem(APPLAYER* pApp)
 	if (mi->from_slot == 13 || mi->to_slot == 14 || mi->to_slot == 13 || mi->from_slot == 14) {
 		//this->CalcBonuses(); //Yeahlight: This is handled else where now
 	}
-	if(mi->to_slot == 13 || mi->from_slot == 13) {
-		uint16 item_id = pp.inventory[13];
-		weapon1 = Database::Instance()->GetItem(item_id);
-
-		// Pinedepain // If there's any movement concerning the primary or secondary hand, we update the instrument mod
-		if (IsBard())
-		{
-			UpdateInstrumentMod();
-		}
-	}
-	if (mi->to_slot == 14 || mi->from_slot == 14) {
-		uint16 item_id = pp.inventory[14];
-		weapon2 = Database::Instance()->GetItem(item_id);
-
-		// Pinedepain // If there's any movement concerning the primary or secondary hand, we update the instrument mod
-		if (IsBard())
-		{
-			UpdateInstrumentMod();
-		}
-	}
+	if (mi->to_slot == 13 || mi->from_slot == 13)
+		RefreshWielded(13);
+	if (mi->to_slot == 14 || mi->from_slot == 14)
+		RefreshWielded(14);
 	if( (mi->from_slot>0 && mi->from_slot<21) || ( mi->to_slot>0 && mi->to_slot<21 )){
 		SendHPUpdate();
 	}
@@ -4073,6 +4057,7 @@ void Client::ProcessOP_ShopPlayerSell(APPLAYER* pApp){
 			*charges -= mp->quantity;	// part of a stack: the rest stays
 		else if(mp->itemslot<30 ){
 			pp.inventory[mp->itemslot] = 0xFFFF;
+			RefreshWielded(mp->itemslot);
 		}
 		else {
 			pp.containerinv[mp->itemslot-250]=0xFFFF;
