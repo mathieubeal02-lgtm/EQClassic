@@ -10,6 +10,7 @@ build/bin/eqbot login  <login-host> <user> <password> [port=5999]
 build/bin/eqbot create <login-host> <user> <password> <character>
 build/bin/eqbot play   <login-host> <user> <password> <character>
 build/bin/eqbot test   <login-host> <user> <password> <character>   # GM account
+build/bin/eqbot chat   <login-host> <user> <password> <character> [lines=300]   # each line said must come back as written
 build/bin/eqbot wield  <login-host> <user> <password> <character>   # GM account; dies with a weapon in hand, takes it back, hits
 ```
 Without CMake, `tools/eqbot/build.sh` compiles it with g++ alone (needs libssl-dev and zlib1g-dev).

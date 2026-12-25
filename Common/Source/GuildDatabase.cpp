@@ -25,14 +25,13 @@ namespace EQC
 			MYSQL_RES *result;
 			MYSQL_ROW row;
 
-			*out_guilds = new Guild_Struct[MAX_GUILDS];
-
-			// Loop though the array and set the defaults
-			for(int GuildInex = 0; GuildInex < MAX_GUILDS; GuildInex++)
+			// One list for the life of the server. This allocated a new one (240 KB) at each call and freed none, and the zone
+			// calls it for every line of chat: after four hours of group talk it was out of memory, dropped its clients one by
+			// one as they spoke, and died.
+			if (*out_guilds == 0)
 			{
-				(*out_guilds)[GuildInex].databaseID = 0;
-				(*out_guilds)[GuildInex].leader = 0;
-				memset((*out_guilds)[GuildInex].name, 0, sizeof((*out_guilds)[GuildInex].name));
+				*out_guilds = new Guild_Struct[MAX_GUILDS];
+				memset(*out_guilds, 0, sizeof(Guild_Struct) * MAX_GUILDS);
 			}
 
 			// run the query
@@ -40,12 +39,17 @@ namespace EQC
 			{
 				safe_delete_array(query);
 
+				// Forget the guilds of the last call (kept when the database does not answer)
+				memset(*out_guilds, 0, sizeof(Guild_Struct) * MAX_GUILDS);
+
 				int32 GuildID = 0xFFFFFFFF; // EQ Guild ID
 				
 				while (row = mysql_fetch_row(result))
 				{
 					// Set the EQ Guid ID ID
 					GuildID = atoi(row[1]);
+					if (GuildID >= MAX_GUILDS)
+						continue;
 
 					// Set Leader Account ID
 					//TODO: Change this to char ID

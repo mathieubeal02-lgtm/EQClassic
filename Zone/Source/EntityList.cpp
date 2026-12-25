@@ -253,7 +253,7 @@ void EntityList::ChannelMessage(Mob* from, int8 chan_num, int8 language, char* m
 			Client* client = iterator.GetData()->CastToClient();
 			if (chan_num != MessageChannel_SAY || client->Dist(from) < 100) // Only say is limited in range
 			{
-				client->ChannelMessageSend( from->IsNPC() ? from->CastToNPC()->GetProperName() :  from->GetName(), 0, chan_num, language, buffer);
+				client->ChannelMessageSend( from->IsNPC() ? from->CastToNPC()->GetProperName() :  from->GetName(), 0, chan_num, language, "%s", buffer);
 
 				// Harakiri skillups of language
 				if(from->IsClient() ) {
@@ -285,7 +285,7 @@ void EntityList::ChannelMessageSend(Mob* to, int8 chan_num, int8 language, char*
 		{
 			Client* client = iterator.GetData()->CastToClient();
 			if (client->GetID() == to->GetID()) {
-				client->ChannelMessageSend(0, 0, chan_num, language, buffer);
+				client->ChannelMessageSend(0, 0, chan_num, language, "%s", buffer);
 				break;
 			}
 		}
@@ -590,7 +590,7 @@ void EntityList::ChannelMessageFromWorld(char* from, char* to, int8 chan_num, in
 		{
 			Client* client = iterator.GetData()->CastToClient();
 			if (chan_num != 0 || (client->GuildDBID() == guilddbid && client->GuildEQID() != 0xFFFFFF && guilds[client->GuildEQID()].rank[client->GuildRank()].heargu))
-				client->ChannelMessageSend(from, to, chan_num, language, buffer);
+				client->ChannelMessageSend(from, to, chan_num, language, "%s", buffer);
 		}
 		iterator.Advance();
 	}

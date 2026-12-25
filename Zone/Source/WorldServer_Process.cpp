@@ -74,7 +74,7 @@ void WorldServer::Process()
 				ServerChannelMessage_Struct* scm = (ServerChannelMessage_Struct*) pack->pBuffer;
 				if (scm->deliverto[0] == 0) 
 				{
-					entity_list.ChannelMessageFromWorld(scm->from, scm->to, scm->chan_num, scm->guilddbid, scm->language, scm->message);
+					entity_list.ChannelMessageFromWorld(scm->from, scm->to, scm->chan_num, scm->guilddbid, scm->language, "%s", scm->message);
 				}
 				else 
 				{
@@ -84,7 +84,7 @@ void WorldServer::Process()
 					{
 						if (client->Connected()) 
 						{
-							client->ChannelMessageSend(scm->from, scm->to, scm->chan_num, scm->language, scm->message);
+							client->ChannelMessageSend(scm->from, scm->to, scm->chan_num, scm->language, "%s", scm->message);
 							if (!scm->noreply) 
 							{
 								// if it's a tell, echo back so it shows up

@@ -633,7 +633,7 @@ void Group::GroupMessage(Client* sender,char* target,int8 language, char* messag
 	if(!message) return;
 	Client* c = entity_list.GetClientByName(target);
 	if(this->IsMemberInZone(target) && c) {
-		c->ChannelMessageSend(sender->GetName(), target,2,language,message);
+		c->ChannelMessageSend(sender->GetName(), target,2,language,"%s",message);
 
 		// Harakiri skillups of language				
 		sender->TeachLanguage(c,language,MessageChannel_GSAY);
