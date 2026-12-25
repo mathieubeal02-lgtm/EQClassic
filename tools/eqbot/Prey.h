@@ -21,6 +21,15 @@ inline float DistToWalk(float px, float py, float ax, float ay, float bx, float 
 	return sqrtf((ax + t * dx - px) * (ax + t * dx - px) + (ay + t * dy - py) * (ay + t * dy - py));
 }
 
+// Where a walking monster is after so many seconds: the zone moves it 2.3 units a second for each point of its animation
+// (NPC::setMoving in Zone/Source/npc.cpp), towards its heading: 0 is up the y axis, 64 (of 256) up the x axis.
+inline void WalkOn(float& x, float& y, int heading, int anim, float seconds)
+{
+	float a = heading * 3.14159265f / 128, d = anim * 2.3f * seconds;
+	x += sinf(a) * d;
+	y += cosf(a) * d;
+}
+
 // A named has a capital; a_rat, an_orc, but also giant_water_moccasin and orc_pawn, are of the common kind. (Bots left the
 // giant moccasins alone: after a few hours these held every spawn point where their prey should have come back.)
 inline bool CommonName(const char* name)
@@ -136,11 +145,22 @@ struct Detour
 	}
 };
 
-// Whom a hunter of a camp for groups invites: a bot of the same camp, of about its level. A bot alone invites only those after
-// it in the alphabet (two of them would invite each other, and each lead a group of its own); a leader, anyone.
-inline bool WorthInviting(int myLevel, const std::string& me, int size, int wanted, int level, const std::string& name, float distance)
+// The monsters' own guards (a_gnoll_guardsman, an_elite_gnoll_guard): no townsfolk, prey or danger like the rest of their people.
+inline bool MonsterGuard(const std::string& name)
 {
-	return size < wanted && distance < 800 && level >= myLevel - 3 && level <= myLevel + 3 && (size > 1 || me < name);
+	static const char* kPeoples[] = { "gnoll", "froglok", "kobold", "goblin", "lizard_man", "skelet", "zombie" };
+	for (size_t i = 0; i < sizeof(kPeoples) / sizeof(kPeoples[0]); i++)
+		if (CommonName(name.c_str()) && name.find(kPeoples[i]) != std::string::npos)
+			return true;
+	return false;
+}
+
+// Whom a hunter of a camp for groups invites: a bot of the same camp, of about its level. A bot alone invites only those after
+// it (two of them would invite each other, and each lead a group of its own): who draws the monsters leads (PullRank), then the
+// first in the alphabet; a leader, anyone.
+inline bool WorthInviting(int myLevel, const std::string& me, int size, int wanted, int level, const std::string& name, float distance, int myRank = 0, int rank = 0)
+{
+	return size < wanted && distance < 800 && level >= myLevel - 3 && level <= myLevel + 3 && (size > 1 || myRank < rank || (myRank == rank && me < name));
 }
 
 // The highest level a bot takes on alone. From level 6, two below: at level 8 it lost both its fights with level 8 giant
@@ -148,6 +168,23 @@ inline bool WorthInviting(int myLevel, const std::string& me, int size, int want
 inline int SoloMax(int myLevel, bool nukes = false)
 {
 	return myLevel <= 5 ? myLevel : myLevel - (nukes ? 1 : 2);
+}
+
+// Does a bot have its equipment? One that lost nothing wears 12 to 15 things from level 5 on; a beginner has a weapon and its
+// skin, and buys the rest from what it loots.
+inline bool Equipped(int level, int worn, bool weapon)
+{
+	return worn >= 7 || (level <= 4 && weapon);
+}
+
+// How many levels lower it looks for prey without it.
+inline int BareCaution(int level, int worn, bool weapon)
+{
+	if (worn >= 7 && weapon)
+		return 0;
+	if (level <= 4 && weapon)
+		return level > 2 ? 1 : 0;
+	return worn < 4 ? 4 : 2;
 }
 
 // Is a corpse of ours worth the walk? Without equipment, the one that has it (12 to 15 things, and the packs) from anywhere;

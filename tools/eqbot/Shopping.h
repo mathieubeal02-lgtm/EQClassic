@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <set>
+#include <string>
 #include <vector>
 
 // Something a merchant sells and we can wear: its place in the shop, its item number, what it costs us (copper) and
@@ -68,6 +69,13 @@ inline int PickUpgrade(const std::vector<Offer>& offers, float power, int purse)
 		    offers[k].power > 0 && (best < 0 || offers[k].power > offers[best].power))
 			best = (int)k;
 	return best;
+}
+
+// Is that merchant of the list one for our class? "Sneed_Galliway" for everyone, "Kragie_Rolana/cleric+paladin" for these two.
+inline bool ForClass(const std::string& merchant, const std::string& cls)
+{
+	size_t at = merchant.find('/');
+	return at == std::string::npos || ("+" + merchant.substr(at + 1) + "+").find("+" + cls + "+") != std::string::npos;
 }
 
 #endif
