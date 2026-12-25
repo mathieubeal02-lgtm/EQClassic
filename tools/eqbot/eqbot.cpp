@@ -2631,7 +2631,7 @@ namespace
 		long leaderLostAt = 0;
 		std::map<std::string, int> healedLast;	// who we healed in this fight, and their health then
 		std::map<std::string, long> strayAt;	// leader: since when a member is out of sight
-		bool grouped = false, following = true;
+		bool grouped = false, following = true, leaderNext = false;	// (the next member the zone names is the leader)
 		std::string leaderName;
 		std::set<std::string> members, medding;	// group members but us; who said "oom"
 		std::map<std::string, long> lastInvite;
@@ -3241,11 +3241,12 @@ namespace
 					         && std::string((const char*)b + 4, strnlen((const char*)b + 4, p->size - 4)).find("no room for this item") != std::string::npos)
 					{
 						// the packs are full and the cursor taken: what we loot stays on the corpses. Off to
-						// sell (EQBOT_TOWN), at most once in 20 minutes
+						// sell (EQBOT_TOWN), at most once in 20 minutes; at the group's camp, only once it is over: the
+						// coins still come, and the others would be left there without us
 						if (!packsFull)
 							BotLog(charname, st.zone, "action=PacksFull town=%d", getenv("EQBOT_TOWN") ? 1 : 0);
 						packsFull = true;
-						if (getenv("EQBOT_TOWN") && (!hs.lastTown || NowMs() - hs.lastTown > 1200000))
+						if (getenv("EQBOT_TOWN") && !atParty && (!hs.lastTown || NowMs() - hs.lastTown > 1200000))
 							hs.wantTown = true;
 					}
 					else if (p->opcode == kSpecialMesg && p->size > 4 && (state == Fight || state == Approach))
@@ -3333,6 +3334,7 @@ namespace
 						if (joined != charname && (members.insert(joined).second || leaderName != charname))
 						{
 							grouped = true;	// (the zone may have told us of the member first)
+							leaderNext = false;
 							leaderName = charname;
 							BotLog(charname, st.zone, "action=Joined member=%s size=%d", joined.c_str(), (int)members.size() + 1);
 						}
@@ -3343,7 +3345,14 @@ namespace
 						int action = b[224];
 						if (action == 0)
 						{
-							// the zone refreshes a group as "you leave" then every member again
+							// the zone refreshes a group as "you leave" then every member again, the leader first: another
+							// one when ours left the game (a bot followed the old one, back alone, for an hour)
+							if (leaderNext && who != charname && !leaderName.empty() && who != leaderName)
+							{
+								leaderName = who;
+								BotLog(charname, st.zone, "action=NewLeader leader=%s", who.c_str());
+							}
+							if (who != charname) leaderNext = false;
 							if (!leaderName.empty()) grouped = true;
 							if (who != charname && members.insert(who).second)
 								BotLog(charname, st.zone, "action=GroupMember name=%s", who.c_str());
@@ -3354,6 +3363,7 @@ namespace
 						{
 							BotLog(charname, st.zone, "action=GroupLeft name=%s", charname.c_str());
 							grouped = false;	// the leader stays known: its next invite is taken
+							leaderNext = true;
 							members.clear();
 						}
 					}
@@ -3754,6 +3764,8 @@ namespace
 				if (go != atParty)
 				{
 					atParty = go;
+					if (!go && packsFull && getenv("EQBOT_TOWN") && (!hs.lastTown || now - hs.lastTown > 1200000))
+						hs.wantTown = true;
 					BotLog(charname, st.zone, "action=PartyCamp go=%d size=%d leader=%s", go, (int)members.size() + 1, leaderName.empty() ? "-" : leaderName.c_str());
 					settle();
 				}
@@ -3866,7 +3878,7 @@ namespace
 			// (the money is there: at once, for want of a weapon)
 			// (or for a spell of its new level, once an hour at most)
 			if (!hs.wantTown && (!worn.count(13) && purse >= 1000 || worn.size() < 7 && hs.items - hs.itemsAtTown >= 10 ||
-			                     worn.size() >= 7 && purse >= 1500 && (!hs.lastTown || now - hs.lastTown > 3600000) && WantsSpells(myClass, myLevel, book)) &&
+			                     worn.size() >= 7 && !atParty && purse >= 1500 && (!hs.lastTown || now - hs.lastTown > 3600000) && WantsSpells(myClass, myLevel, book)) &&
 			    getenv("EQBOT_TOWN") && (!hs.lastTown || now - hs.lastTown > 1200000))
 			{
 				bool corpse = false;
