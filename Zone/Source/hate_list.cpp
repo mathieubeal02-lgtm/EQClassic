@@ -528,6 +528,7 @@ returnGroup HateList::GetRewardingGroup()
 	while(iterator.MoreElements())
     {
 		entityDamage = 0;
+		groupFound = false;	// (it stayed true: once two of a group were found, no other group was ever added)
 		if(iterator.GetData())
 			entityDamage = iterator.GetData()->damage;
 		if(entityDamage > 0)

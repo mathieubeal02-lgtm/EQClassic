@@ -380,9 +380,10 @@ void Client::ChannelMessageReceived(int8 chan_num, int8 language, char* message,
 		}
 		else if(chan_num == MessageChannel_GSAY) // 2 = gsay & targetname is cycled for each member in group (/gsay in a 6 man group sends 5 diff msgs)
 		{
-			if(this->IsGrouped())
+			Group* group = this->IsGrouped() ? entity_list.GetGroupByClient(this) : NULL;
+			if(group)
 			{
-				entity_list.GetGroupByClient(this)->GroupMessage(this, targetname,language, message);
+				group->GroupMessage(this, targetname,language, message);
 			}
 		}
 		else

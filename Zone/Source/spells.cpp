@@ -2010,9 +2010,10 @@ void Mob::SpellOnGroup(Spell* spell,int32 target_id)
 
 	// Pinedepain // We cast the spell on self and then on our group
 
-	if (current_caster->IsGrouped())
+	Group* group = current_caster->IsGrouped() ? entity_list.GetGroupByClient(current_caster) : NULL;
+	if (group)	// (none any more for a caster on its way out of the zone)
 	{
-		entity_list.GetGroupByClient(current_caster)->CastGroupSpell(current_caster,spell);
+		group->CastGroupSpell(current_caster,spell);
 	}
 
 	else

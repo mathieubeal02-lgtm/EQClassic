@@ -55,6 +55,8 @@ public:
 	void			SplitMoney(uint32 copper, uint32 silver, uint32 gold, uint32 platinum, Client *splitter);
 	bool			IsGroupMember(Client* client);
 	bool			IsGroupMember(char* member);
+	bool			HasPointerTo(Client* client);
+	void			CloseHere();
 	void			CastGroupSpell(Client* caster, Spell* spell);
 	void			MemberZonedOut(Client* zoner);
 	void			MemberZonedIn(Client* zoner);
