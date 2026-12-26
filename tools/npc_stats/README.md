@@ -30,6 +30,9 @@ our rows in `*_before_era` tables, and keeps our NPCs, matched by name: nearly a
 still in our npc_types, only their spawns were replaced. The few we lack are imported with basic
 stats, their loot table and a faction list (Sleeper's Tomb: the four warders and The Sleeper).
 Patches 013-018: Skyshrine, The Hole, Sleeper's Tomb, Nurga, Droga, Plane of Mischief.
+Patches 032 and 033: Cazic-Thule (Quarm keeps the old temple as `cazicthule_old`, third argument) and the
+Feerrott. Checked against the ShowEQ capture: its 32 names of the "Lost Temple of CazicThule" are all there,
+at its levels.
 Generate a zone's patch before applying it: the generator reads our tables, and once a patch is in,
 the NPCs it imported look like ours (a regenerated patch would no longer carry them).
 `test_zone_patch.sh <patch> <zone> <zone id>` applies a patch twice to copies of the tables and counts

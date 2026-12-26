@@ -14,7 +14,8 @@ quests keep working. One of ours more than 3 levels off takes Quarm's level, HP,
 stats, its loot table (drops there at Velious, items the server can load) and, when we have none for
 its name, its faction list. Both are listed in the patch header. Headings: Quarm's are ours x 1.0198 (seen on the spawn points both have).
 
-Usage: gen_zone_from_quarm.py <zone short name> <patch number> > sql/patches/NNN_<zone>_era_spawns.sql
+Usage: gen_zone_from_quarm.py <zone short name> <patch number> [Quarm's name] > sql/patches/NNN_<zone>_era_spawns.sql
+(Quarm's name: when it keeps the zone of the era beside the later one, cazicthule_old)
 Environment: EQC_DB_USER, EQC_DB_PASS, EQC_DB_NAME (eqc / eqc / eqclassic), QUARM_DB (quarm_ref).
 """
 import os
@@ -73,13 +74,18 @@ def values(table, columns, data, per_line=1):
 
 def main():
     zone, number = sys.argv[1], sys.argv[2]
-    zid = rows("SELECT zoneidnumber FROM %s.zone WHERE short_name = %s" % (QUARM, q(zone)))[0][0]
+    theirs = sys.argv[3] if len(sys.argv) > 3 else zone
+    zid, tid = [rows("SELECT zoneidnumber FROM %s.zone WHERE short_name = %s" % (QUARM, q(z)))[0][0] for z in (zone, theirs)]
     era = "(%s = -1 OR %s <= 2) AND (%s = -1 OR %s >= 2)"	# there at Velious
     s2era = era % (('s.min_expansion',) * 2 + ('s.max_expansion',) * 2)
     seera = era % (('e.min_expansion',) * 2 + ('e.max_expansion',) * 2)
     seera += " AND e.npcID < 1000000"	# ids from 1,000,000: NPCs of the Quarm server itself (Agent of Druzzil), not the era's
     points = rows("SELECT s.id, s.spawngroupID, s.x, s.y, s.z, s.heading, s.respawntime, s.variance, s.pathgrid "
-                  "FROM %s.spawn2 s WHERE s.zone = %s AND s.enabled = 1 AND %s ORDER BY s.id" % (QUARM, q(zone), s2era))
+                  "FROM %s.spawn2 s WHERE s.zone = %s AND s.enabled = 1 AND %s ORDER BY s.id" % (QUARM, q(theirs), s2era))
+    # the paths of the era beside a later zone are filed under the later one's number, with its own: only those walked here
+    walked = '1' if theirs == zone else 'id IN (%s)' % ','.join(sorted({p[8] for p in points}, key=int))
+    if theirs != zone and not rows("SELECT 1 FROM %s.grid WHERE zoneid = %s LIMIT 1" % (QUARM, tid)):
+        tid = zid
     inlist = ','.join(sorted({p[1] for p in points}, key=int))
     # a point whose group has no entry there at Velious spawns nothing: left out
     filled = {r[0] for r in rows("SELECT DISTINCT e.spawngroupID FROM %s.spawnentry e WHERE e.spawngroupID IN (%s) AND %s" % (QUARM, inlist, seera))}
@@ -89,11 +95,12 @@ def main():
     group_rows = rows("SELECT id, name, spawn_limit FROM %s.spawngroup WHERE id IN (%s) ORDER BY id" % (QUARM, inlist))
     entries = rows("SELECT e.spawngroupID, e.npcID, e.chance, n.name, n.level FROM %s.spawnentry e JOIN %s.npc_types n ON n.id = e.npcID "
                    "WHERE e.spawngroupID IN (%s) AND %s ORDER BY e.spawngroupID, e.npcID" % (QUARM, QUARM, inlist, seera))
-    ours = rows("SELECT id, name, level FROM npc_types")
+    # (the zone loads npc_types_without: 34 bare rows of npc_types, the lizards of the old Cazic-Thule among them, are not in it)
+    ours = rows("SELECT id, name, level FROM npc_types WHERE id IN (SELECT id FROM npc_types_without)")
     by_name = {}
     for oid, name, level in ours:
         by_name.setdefault(norm(name), []).append((int(oid), int(level)))
-    used_ids = {int(o[0]) for o in ours}
+    used_ids = {int(o[0]) for o in rows("SELECT id FROM npc_types UNION SELECT id FROM npc_types_without")}
 
     # each Quarm NPC -> one of ours, or an import
     mapping, imported, notes, restat = {}, {}, [], {}
@@ -112,7 +119,8 @@ def main():
                     restat[best[0]] = npc
                     notes.append('%s: ours %d was level %d, Quarm has %s' % (name, best[0], best[1], level))
         else:
-            key = norm(name)
+            # one import for a name and its levels next to each other; another for the alligators eight levels above
+            key = next((k for k in imported if k[0] == norm(name) and abs(k[1] - int(level)) <= 1), (norm(name), int(level)))
             if key not in imported:
                 new_id = int(npc)
                 while new_id in used_ids:
@@ -131,7 +139,7 @@ def main():
     for n in notes:
         w('-- Level, HP, damage and AC taken from Quarm: ' + n)
     for key, new_id in imported.items():
-        w('-- Imported from Quarm (basic stats, loot table, faction list when we have none for the name): %s as npc_types %d' % (key, new_id))
+        w('-- Imported from Quarm (basic stats, loot table, faction list when we have none for the name): %s (level %d) as npc_types %d' % (key + (new_id,)))
     w('--')
     w('-- Our rows are kept in spawn2_before_era, spawngroup_before_era, spawnentry_before_era, grid_before_era and')
     w('-- grid_entries_before_era. To restore: delete the zone\'s rows with id >= %d (spawn2, and spawngroup /' % ID_OFFSET)
@@ -203,14 +211,18 @@ def main():
             w('')
         for name, qf, _ in factions:
             # a faction list for the name, unless we have one: Quarm's, with our faction ids (same faction names)
-            if rows("SELECT 1 FROM npc_faction WHERE name = %s" % q(name)):
+            have = rows("SELECT f.id, f.primaryfaction, (SELECT COUNT(*) FROM npc_faction_entries e WHERE e.npc_faction_id = f.id) FROM npc_faction f WHERE f.name = %s ORDER BY f.id LIMIT 1" % q(name))
+            if have and (int(have[0][1]) or int(have[0][2])):
                 continue
             prim = rows("SELECT o.id FROM %s.npc_faction f JOIN %s.faction_list qf ON qf.id = f.primaryfaction JOIN faction_list o ON o.name = qf.name WHERE f.id = %s" % (QUARM, QUARM, qf))
-            w("INSERT INTO npc_faction (name, primaryfaction, ignore_primary_assist) SELECT %s, %s, 0 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM npc_faction WHERE name = %s);"
-              % (q(name), prim[0][0] if prim else 0, q(name)))
+            if have:	# an empty shell of the dump (see gen_npc_factions.py): filled
+                w("UPDATE npc_faction SET primaryfaction = %s WHERE id = %s AND primaryfaction = 0;" % (prim[0][0] if prim else 0, have[0][0]))
+            else:
+                w("INSERT INTO npc_faction (name, primaryfaction, ignore_primary_assist) SELECT %s, %s, 0 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM npc_faction WHERE name = %s);"
+                  % (q(name), prim[0][0] if prim else 0, q(name)))
             for fid, value, npc_value in rows("SELECT o.id, e.value, e.npc_value FROM %s.npc_faction_entries e JOIN %s.faction_list qf ON qf.id = e.faction_id "
                                               "JOIN faction_list o ON o.name = qf.name WHERE e.npc_faction_id = %s ORDER BY o.id" % (QUARM, QUARM, qf)):
-                w("INSERT IGNORE INTO npc_faction_entries (npc_faction_id, faction_id, value, npc_value) SELECT id, %s, %s, %s FROM npc_faction WHERE name = %s;" % (fid, value, npc_value, q(name)))
+                w("INSERT IGNORE INTO npc_faction_entries (npc_faction_id, faction_id, value, npc_value) SELECT MIN(id), %s, %s, %s FROM npc_faction WHERE name = %s HAVING MIN(id) IS NOT NULL;" % (fid, value, npc_value, q(name)))
         for name, _, new_id in factions:
             # the zone finds an NPC's faction list by this id (by name only when one list has the name)
             for table in ('npc_types', 'npc_types_without'):
@@ -260,11 +272,11 @@ def main():
                   [(int(p[0]) + ID_OFFSET, int(p[1]) + ID_OFFSET, q(zone), p[2], p[3], p[4], heading(p[5]), p[6], p[7], p[8], 0, 0, 0,
                     ROAM_RANGE if p[1] in boxed and int(p[8]) == 0 else 0) for p in points])
     w('')
-    out += values('grid', ['id', 'zoneid', 'type', 'type2'], rows("SELECT id, zoneid, type, type2 FROM %s.grid WHERE zoneid = %s ORDER BY id" % (QUARM, zid)))
+    out += values('grid', ['id', 'zoneid', 'type', 'type2'], rows("SELECT id, %s, type, type2 FROM %s.grid WHERE zoneid = %s AND %s ORDER BY id" % (zid, QUARM, tid, walked)))
     w('')
     out += values('grid_entries', ['gridid', 'zoneid', 'number', 'x', 'y', 'z', 'heading', 'pause'],
                   [(g[0], g[1], g[2], g[3], g[4], g[5], heading(g[6]), g[7]) for g in
-                   rows("SELECT gridid, zoneid, number, x, y, z, heading, pause FROM %s.grid_entries WHERE zoneid = %s ORDER BY gridid, number" % (QUARM, zid))])
+                   rows("SELECT gridid, %s, number, x, y, z, heading, pause FROM %s.grid_entries WHERE zoneid = %s AND %s ORDER BY gridid, number" % (zid, QUARM, tid, walked.replace('id IN', 'gridid IN')))])
     print('\n'.join(out))
     print('%s: %d points, %d groups, %d entries, %d NPCs matched, %d imported' % (
         zone, len(points), len(group_rows), len(data), len(set(mapping.values())) - len(imported), len(imported)), file=sys.stderr)
