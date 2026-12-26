@@ -141,6 +141,30 @@ if [ -z "$before" ] || [ "$before" != "$after" ]; then
   echo "position changed by a session that did not move: '$before', then '$after'"
   exit 1
 fi
+echo "-- the people of Qeynos (setup-accounts.sh): ten characters made and placed, and a cleric that scribes its first spell"
+mkdir -p bin
+printf '#!/bin/sh\nexec docker exec -i %s mariadb "$@"\n' "$DB_CONTAINER" > bin/mysql	# (the runner has no client that takes these options)
+chmod +x bin/mysql
+echo "83 508 -6" > logs/start.txt
+PATH=$PWD/bin:$PATH EQBOT=$EQBOT BOTD_BIND=1 BOTD_FIRST=56 BOTD_CLASSES=warrior,cleric,paladin,ranger,druid,monk,rogue,wizard,halfelf-ranger,halfelf-druid \
+  "$REPO/tools/botd/setup-accounts.sh" 10 qeytoqrg "$PWD/logs/start.txt"
+made=$(db eqclassic -N -e "SELECT GROUP_CONCAT(ORD(SUBSTRING(profile, 57, 1)), ':', ORD(SUBSTRING(profile, 59, 1)) ORDER BY name SEPARATOR ' ') FROM character_
+                           WHERE name BETWEEN 'Botcd' AND 'Botcm' AND SUBSTRING(profile, 2425, 9) = 'qeytoqrg\\0' AND SUBSTRING(profile, 2845, 9) = 'qeytoqrg\\0';")
+echo "race:class $made"
+if [ "$made" != "1:1 1:2 1:3 1:4 1:6 1:7 1:9 1:12 7:4 7:6" ]; then
+  echo "not the ten characters asked for"
+  exit 1
+fi
+wine ./zone.exe . 127.0.0.1 7005 127.0.0.1 > logs/zone-qeytoqrg.log 2>&1 < /dev/null &
+hills=$!
+sleep 12
+"$EQBOT" hunt 127.0.0.1 bot_057 botpass Botce 60 > logs/eqbot-qeynos.log 2>&1 || true
+grep -m3 'zone=qeytoqrg action=EnterZone\|action=Scribe\|action=Memorize' logs/eqbot-qeynos.log || true
+if ! grep -q 'zone=qeytoqrg action=EnterZone' logs/eqbot-qeynos.log || ! grep -q 'action=Scribe' logs/eqbot-qeynos.log; then
+  cat logs/eqbot-qeynos.log
+  exit 1
+fi
+kill $hills || true
 echo "-- a weapon taken back from our corpse hits like a weapon"
 sleep 5
 "$EQBOT" wield 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
