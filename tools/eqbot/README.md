@@ -11,6 +11,7 @@ build/bin/eqbot create <login-host> <user> <password> <character>
 build/bin/eqbot play   <login-host> <user> <password> <character>
 build/bin/eqbot test   <login-host> <user> <password> <character>   # GM account
 build/bin/eqbot chat   <login-host> <user> <password> <character> [lines=300]   # each line said must come back as written
+build/bin/eqbot group  <login-host> <password> <user:character> <user:character> <user:character>   # who joins a group leaves its own
 build/bin/eqbot wield  <login-host> <user> <password> <character>   # GM account; dies with a weapon in hand, takes it back, hits
 ```
 Without CMake, `tools/eqbot/build.sh` compiles it with g++ alone (needs libssl-dev and zlib1g-dev).
@@ -20,6 +21,7 @@ Without CMake, `tools/eqbot/build.sh` compiles it with g++ alone (needs libssl-d
 | `login` | Credentials (DES-encrypted like the client), session id, banner, server list, world status, session key |
 | `create` | `login`, world character list, name approval, character creation. Does nothing if the character already exists. |
 | `play` | `login`, world, enter world, then the zone handshake: player profile, zone header, spawns, "Enterzone complete". Ends with a clean disconnect. |
+| `group` | Three players at once, three accounts. In one zone: the second joins the first, then the third without leaving; the first must hear that it is gone. With the first in another zone, in a group of two already (`character_.GID`): that group ends, and the third joins the second, which must not bring the first along. |
 | `test` | `play`'s zone entry, then scenarios in the zone: the player profile decoded (a free general slot), the spawn list decoded, a GM command answering (`#loc`), `#si` putting an item on the cursor, putting it down and summoning again (the server used to keep a copy on the cursor), picking up an item of the ground when the zone has one, melee with a weapon (`EQBOT_WEAPON`, default the Fiery Avenger 11050, in the primary hand: the hits must come as slashes, not punches; the bot follows the NPC and faces it), and a quest NPC answering a hail (`EQBOT_HAIL=<npc name>`, default Brohan_Ironforge of North Qeynos; `-` skips it). With `EQBOT_DEATH=1` it ends by killing the character, healing it while dead and checking that the zone still answers. The character's account must be a GM (status 255). |
 
 `legacy-test.sh [host] [user] [password] [character]` runs `test` (defaults 127.0.0.1, bot, bot, Qbottwo),

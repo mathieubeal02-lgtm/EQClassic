@@ -168,6 +168,30 @@ kill $hills || true
 echo "-- a weapon taken back from our corpse hits like a weapon"
 sleep 5
 "$EQBOT" wield 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
+echo "-- nobody is in two groups, and a group ended in another zone is ended here too"
+for n in 2 3; do
+  db eqclassic -e "INSERT INTO login_accounts (name, password, lsadmin, lsstatus, worldadmin, user_active) VALUES ('$LS_USER$n', SHA1('$LS_PASS'), 0, 0, '0', '1');
+                   INSERT INTO account (name, password, status, lsaccount_id) SELECT name, '', 0, id FROM login_accounts WHERE name = '$LS_USER$n';"
+  sleep 3
+done
+sleep 2
+"$EQBOT" create 127.0.0.1 "${LS_USER}2" "$LS_PASS" Qcibottwo > logs/eqbot-create.log || { cat logs/eqbot-create.log; exit 1; }
+sleep 3
+"$EQBOT" create 127.0.0.1 "${LS_USER}3" "$LS_PASS" Qcibottri > logs/eqbot-create.log || { cat logs/eqbot-create.log; exit 1; }
+place() {	# <zone> <x> <y> <z> <characters, quoted>: in the profile y, x, z at 2408 and the zone's name at 2424
+  db eqclassic -e "UPDATE character_ SET zonename = '', profile = INSERT(INSERT(profile, 2409, 12, UNHEX('$(python3 -c "import struct; print(struct.pack('<3f', $3, $2, $4).hex())")')),
+                   2425, 15, RPAD('$1', 15, '\\0')) WHERE name IN ($5);"
+}
+three() { "$EQBOT" group 127.0.0.1 "$LS_PASS" "$LS_USER:$CHAR" "${LS_USER}2:Qcibottwo" "${LS_USER}3:Qcibottri" > logs/eqbot-group.log 2>&1 && grep -A9 'in zone.*Qcibottri' logs/eqbot-group.log || { cat logs/eqbot-group.log; exit 1; }; }
+place grobb 230 -31 4 "'$CHAR', 'Qcibottwo', 'Qcibottri'"
+sleep 3
+three
+wine ./zone.exe . 127.0.0.1 7003 127.0.0.1 > logs/zone-innothule.log 2>&1 < /dev/null &
+sleep 12
+place innothule 214 1556 -25 "'$CHAR'"
+db eqclassic -e "UPDATE character_ SET GID = 900, groupleader = (name = '$CHAR') WHERE name IN ('$CHAR', 'Qcibottwo');"
+three
+place grobb 230 -31 4 "'$CHAR'"
 echo "-- three hundred lines of chat cost the zone no memory"
 sleep 5
 zone_kb() { ps -eo pid,args | awk '/zone[.]exe/ {print $1}' | while read -r p; do awk '/RssAnon/{print $2}' "/proc/$p/status"; done | sort -n | tail -1; }
@@ -181,4 +205,20 @@ if [ -z "$kb_before" ] || [ $((kb_after - kb_before)) -gt 20000 ]; then	# (72 MB
   echo "the zone grew by $((kb_after - kb_before)) kB"
   exit 1
 fi
+echo "-- zones given back their monsters of the era (patches 032 and 033): the zone loads them all"
+visit() {	# <zone> <x> <y> <z> <least number of NPCs at the entrance> <a name that must be there> <port>
+  wine ./zone.exe . 127.0.0.1 "$7" 127.0.0.1 > "logs/zone-$1.log" 2>&1 < /dev/null &
+  sleep 12
+  # the profile's place: y, x, z at 2408 and the zone's name at 2424
+  db eqclassic -e "UPDATE character_ SET zonename = '', profile = INSERT(INSERT(profile, 2409, 12, UNHEX('$(python3 -c "import struct,sys; print(struct.pack('<3f', $3, $2, $4).hex())")')),
+                   2425, 15, RPAD('$1', 15, '\\0')) WHERE name = '$CHAR';"
+  "$EQBOT" hunt 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR" 40 > "logs/eqbot-$1.log" 2>&1 || true
+  local n
+  n=$(sed -n "s/.*zone=$1 action=EnterZone .*npcs=\([0-9]*\).*/\1/p" "logs/eqbot-$1.log" | head -1)
+  echo "$1: ${n:-no} NPCs, $(grep -c "$6" "logs/eqbot-$1.log") lines about $6"
+  if [ "${n:-0}" -lt "$5" ]; then cat "logs/eqbot-$1.log"; exit 1; fi
+}
+sleep 5
+visit cazicthule -62 71 4 190 a_lizard 7001
+visit feerrott 905 1051 22 250 . 7002
 echo "== end-to-end OK"
