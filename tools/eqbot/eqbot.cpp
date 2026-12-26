@@ -2809,6 +2809,7 @@ namespace
 		std::string expectExpFrom;
 		int expectExpLevel = 0;
 		bool sharedTarget = false;	// another player hit our target
+		int hitsOurs = 0;	// the monster we go to because it is on one of our group
 		bool helpPending = false;	// leader: asked the zone what a member in trouble fights
 		unsigned moveTick = 0;
 		long specialReady = 0, tauntReady = 0, onOtherAt = 0;	// kicks and taunts; when our target last hit another member
@@ -3517,6 +3518,7 @@ namespace
 							sit(false);
 							target = id;
 							state = Seek;
+							if (help) hitsOurs = target;
 							setState(Approach, help ? "help" : "assist");
 						}
 					}
@@ -3623,6 +3625,18 @@ namespace
 								state = Seek;	// so that the change is logged
 								setState(Approach, "leader fights");
 							}
+						}
+						// one of ours is hit and calls only once, with no target yet for us to /assist: a wizard fought a gnoll for
+						// forty minutes with its last mana, healed all along, two steps from the others who waited for it to be well
+						if (joins && (state == Seek || state == Rest) && dmg > 0 && mobs.count(from) && mobs[from].alive && players.count(to) && to != st.myId &&
+						    (members.count(players[to].name) || players[to].name == leaderName) && !medding.count(charname) &&
+						    fabsf(mobs[from].x - meX) < 200 && fabsf(mobs[from].y - meY) < 200 && !isDeadly(from))
+						{
+							if (member) hs.assists++;
+							sit(false);
+							target = hitsOurs = from;
+							state = Seek;
+							setState(Approach, "one of ours is hit");
 						}
 						if (to == target && from != st.myId && players.count(from))
 							sharedTarget = true;	// another player hit it: the experience may go to them
@@ -3866,6 +3880,8 @@ namespace
 						if (members.empty()) { grouped = false; leaderName.clear(); }
 					}
 				}
+				// (one sent away is no longer waited for: it was asked back at once, from the other end of the zone, every minute)
+				invitees.assign(member ? members.end() : members.begin(), members.end());
 				const bool go = partyCamp && grouped && IsBotName(leaderName) && Equipped(myLevel, worn.size(), worn.count(13) > 0) && (int)members.size() + 1 >= (atParty ? 2 : party);
 				if (go != atParty)
 				{
@@ -4256,8 +4272,9 @@ namespace
 					target = 0;
 					break;
 				}
-				// a danger came between us and it (patrols walk through the camps), or our prey walked up to one
-				if (int by = state == Approach && !member && !underAttack && !attackers.count(target) ? dangerOnTheWay(m.x, m.y) : 0)
+				// a danger came between us and it (patrols walk through the camps), or our prey walked up to one. Not when it is on one
+				// of ours: a leader gave way fourteen times in half a minute to the very bear that was killing its healer
+				if (int by = state == Approach && !member && !underAttack && !attackers.count(target) && target != hitsOurs ? dangerOnTheWay(m.x, m.y) : 0)
 				{
 					BotLog(charname, st.zone, "action=GiveWay to=%s(%d) level=%d prey=%s(%d)", mobs[by].name.c_str(), by, mobs[by].level, m.name.c_str(), target);
 					attack(false);
@@ -4288,7 +4305,8 @@ namespace
 					        m.name.c_str(), target, m.level, sqrtf((m.x - meX) * (m.x - meX) + (m.y - meY) * (m.y - meY)), tooFar, cantSee);
 					attack(false); skip.insert(target); setState(Seek, "no hit in 30 s"); break;
 				}
-				if (member && wizard && nukeGem >= 0)
+				// (out of mana with the monster on it, it fights like the others)
+				if (member && wizard && nukeGem >= 0 && !(attackers.count(target) && nuke && myMana < nuke->mana * 2))
 				{
 					// a wizard stays back and nukes, once the tank holds the mob (hurt, or 5 s into the fight)
 					if (walkTo(m.x, m.y, m.z, step, 30))
