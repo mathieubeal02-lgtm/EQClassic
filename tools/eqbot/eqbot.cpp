@@ -2233,20 +2233,22 @@ namespace
 			Step(has(h, "over "), "group ended elsewhere", b.name + " heard: " + h);
 			usleep(1500000);	// (the servers' own word follows by World)
 			c.Follow(b);
-			h = c.Heard("+" + b.name, 5000) + c.Heard("", 1000);
-			Step(has(h, "+" + b.name) && !has(h, "+" + a.name), "no ghost of it", c.name + " joined " + b.name + " and heard: " + h);
+			h = c.Heard("+" + b.name + " ", 5000);
+			h += c.Heard("", 1000);
+			// (the space: Qcibot is also the beginning of Qcibottwo)
+			Step(has(h, "+" + b.name + " ") && !has(h, "+" + a.name + " "), "no ghost of it", c.name + " joined " + b.name + " and heard: " + h);
 			return failures ? 1 : 0;
 		}
 		b.Follow(a);
-		h = a.Heard("+" + b.name, 5000);
-		Step(has(h, "+" + b.name), "a group of two", a.name + " heard: " + h);
+		h = a.Heard("+" + b.name + " ", 5000);
+		Step(has(h, "+" + b.name + " "), "a group of two", a.name + " heard: " + h);
 		b.Heard("", 500);
 		b.Follow(c);
 		h = a.Heard("over ", 5000);
-		Step(has(h, "over ") || has(h, "-" + b.name), "it joins another", a.name + ", left behind, heard: " + h);
-		h = c.Heard("+" + b.name, 5000);
-		h2 = b.Heard("+" + c.name, 5000);
-		Step(has(h, "+" + b.name) && has(h2, "+" + c.name), "and is in that one", c.name + " heard: " + h + "; " + b.name + ": " + h2);
+		Step(has(h, "over ") || has(h, "-" + b.name + " "), "it joins another", a.name + ", left behind, heard: " + h);
+		h = c.Heard("+" + b.name + " ", 5000);
+		h2 = b.Heard("+" + c.name + " ", 5000);
+		Step(has(h, "+" + b.name + " ") && has(h2, "+" + c.name + " "), "and is in that one", c.name + " heard: " + h + "; " + b.name + ": " + h2);
 		if (failures)
 		{
 			// the one who left first, then the others one by one: a zone that has b in two groups would crash otherwise
@@ -2255,7 +2257,7 @@ namespace
 		}
 		b.Leave();
 		h = c.Heard("over ", 60000);
-		Step(has(h, "over ") || has(h, "-" + b.name), "it leaves the game", c.name + " heard: " + h);
+		Step(has(h, "over ") || has(h, "-" + b.name + " "), "it leaves the game", c.name + " heard: " + h);
 		c.Heard("", 200);
 		c.Speak("anybody?");
 		h = c.Heard("said ", 5000);
