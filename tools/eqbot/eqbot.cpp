@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -2127,6 +2128,140 @@ namespace
 			hear(100);
 		Step(back == lines, "chat", std::to_string(back) + " of " + std::to_string(lines) + " lines came back as written" + (wrong.empty() ? "" : "; first other one: " + wrong));
 		z.Disconnect();
+		return failures ? 1 : 0;
+	}
+
+	// ---- group: three players in the zone at once, each read by its own thread ----
+	class Player
+	{
+	public:
+		std::string name;
+		ZoneState st;
+		Player() : stop(false) {}
+		~Player() { Leave(); }
+		bool Enter(const std::string& host, const std::string& pass, const std::string& userAndChar)
+		{
+			size_t colon = userAndChar.find(':');
+			name = userAndChar.substr(colon + 1);
+			if (colon == std::string::npos || !EnterZone(host, userAndChar.substr(0, colon), pass, name, z, st))
+				return false;
+			reader = std::thread([this]() {
+				while (!stop)
+				{
+					{
+						std::lock_guard<std::mutex> l(m);
+						std::vector<Packet*> got = z.PollFor(40);
+						for (size_t i = 0; i < got.size(); i++)
+						{
+							const unsigned char* b = got[i]->pBuffer;
+							if (got[i]->opcode == (int16)0x2640 && got[i]->size >= 225)	// GroupUpdate: sender[32] at 32, action at 224
+								heard += (b[224] == 0 ? "+" : b[224] == 3 ? "-" : b[224] == 4 ? "over" : "?")
+								       + (b[224] == 4 ? "" : std::string((const char*)b + 32, strnlen((const char*)b + 32, 32))) + " ";
+							else if (got[i]->opcode == kChannelMessage && got[i]->size > 70)
+								heard += "said ";
+						}
+						DeleteAll(got);
+					}
+					usleep(10000);
+				}
+			});
+			return true;
+		}
+		void Leave()
+		{
+			if (!reader.joinable()) return;
+			stop = true;
+			reader.join();
+			z.Disconnect();
+		}
+		void Send(int16 opcode, const void* data, int size) { std::lock_guard<std::mutex> l(m); z.Send(opcode, data, size); }
+		void Speak(const std::string& text) { std::lock_guard<std::mutex> l(m); SendChat(z, name, 8, "", text); }
+		void Follow(const Player& leader)	// GroupFollow: leader[30], invited[30]
+		{
+			unsigned char gf[60];
+			memset(gf, 0, sizeof(gf));
+			strncpy((char*)gf, leader.name.c_str(), 29);
+			strncpy((char*)gf + 30, name.c_str(), 29);
+			Send((int16)0x4220, gf, sizeof(gf));
+		}
+		void Quit()	// GroupDisband_Struct: who leaves[15]
+		{
+			unsigned char gq[60];
+			memset(gq, 0, sizeof(gq));
+			strncpy((char*)gq, name.c_str(), 14);
+			Send((int16)0x4420, gq, sizeof(gq));
+		}
+		// what the zone said of the group since the last call: "+Name " joins, "-Name " leaves, "over " no group any more
+		std::string Heard(const std::string& until, int ms)
+		{
+			long end = NowMs() + ms;
+			std::string h;
+			do
+			{
+				usleep(50000);
+				std::lock_guard<std::mutex> l(m);
+				h = heard;
+			} while (NowMs() < end && (until.empty() || h.find(until) == std::string::npos));
+			std::lock_guard<std::mutex> l(m);
+			h = heard;
+			heard.clear();
+			return h.empty() ? "nothing" : h;
+		}
+	private:
+		EqSession z;
+		std::thread reader;
+		std::mutex m;
+		std::atomic<bool> stop;
+		std::string heard;
+	};
+
+	// A player who joins a group leaves its own: it stayed in both, only one was told when it left the zone, and the next
+	// kill of the other followed its address into freed memory (the zone crashed). And a group ended in another zone is
+	// ended here too: with <a> in another zone than <b>, both in one group already, whoever then joins <b> must not find <a>.
+	int GroupTest(const std::string& host, const std::string& pass, const std::string& ua, const std::string& ub, const std::string& uc)
+	{
+		Player a, b, c;
+		if (!a.Enter(host, pass, ua) || !b.Enter(host, pass, ub) || !c.Enter(host, pass, uc))
+			return 1;
+		std::string h, h2;
+		auto has = [](const std::string& s, const std::string& w) { return s.find(w) != std::string::npos; };
+		if (a.st.zone != b.st.zone)
+		{
+			b.Heard("", 500); c.Heard("", 0);
+			a.Quit();
+			h = b.Heard("over ", 5000);
+			Step(has(h, "over "), "group ended elsewhere", b.name + " heard: " + h);
+			usleep(1500000);	// (the servers' own word follows by World)
+			c.Follow(b);
+			h = c.Heard("+" + b.name + " ", 5000);
+			h += c.Heard("", 1000);
+			// (the space: Qcibot is also the beginning of Qcibottwo)
+			Step(has(h, "+" + b.name + " ") && !has(h, "+" + a.name + " "), "no ghost of it", c.name + " joined " + b.name + " and heard: " + h);
+			return failures ? 1 : 0;
+		}
+		b.Follow(a);
+		h = a.Heard("+" + b.name + " ", 5000);
+		Step(has(h, "+" + b.name + " "), "a group of two", a.name + " heard: " + h);
+		b.Heard("", 500);
+		b.Follow(c);
+		h = a.Heard("over ", 5000);
+		Step(has(h, "over ") || has(h, "-" + b.name + " "), "it joins another", a.name + ", left behind, heard: " + h);
+		h = c.Heard("+" + b.name + " ", 5000);
+		h2 = b.Heard("+" + c.name + " ", 5000);
+		Step(has(h, "+" + b.name + " ") && has(h2, "+" + c.name + " "), "and is in that one", c.name + " heard: " + h + "; " + b.name + ": " + h2);
+		if (failures)
+		{
+			// the one who left first, then the others one by one: a zone that has b in two groups would crash otherwise
+			a.Leave(); usleep(5000000); c.Leave(); usleep(5000000); b.Leave();
+			return 1;
+		}
+		b.Leave();
+		h = c.Heard("over ", 60000);
+		Step(has(h, "over ") || has(h, "-" + b.name + " "), "it leaves the game", c.name + " heard: " + h);
+		c.Heard("", 200);
+		c.Speak("anybody?");
+		h = c.Heard("said ", 5000);
+		Step(has(h, "said "), "the zone answers", c.name + " heard: " + h);
 		return failures ? 1 : 0;
 	}
 
@@ -5278,6 +5413,7 @@ namespace
 		                "       eqbot test   <login-host> <user> <password> <character>\n"
 		                "       eqbot wield  <login-host> <user> <password> <character>\n"
 		                "       eqbot chat   <login-host> <user> <password> <character> [lines=300]\n"
+		                "       eqbot group  <login-host> <password> <user:character> <user:character> <user:character>\n"
 		                "       eqbot walk   <login-host> <user> <password> <character> <waypoints file> [seconds=60]\n"
 		                "       eqbot hunt   <login-host> <user> <password> <character> [seconds=300]\n"
 		                "       eqbot cast   <login-host> <user> <password> <character> <gem> <spell id>\n"
@@ -5298,6 +5434,8 @@ int main(int argc, char** argv)
 		return Test(argv[2], argv[3], argv[4], argv[5]);
 	if (argc >= 6 && std::string(argv[1]) == "wield")
 		return Wield(argv[2], argv[3], argv[4], argv[5]);
+	if (argc >= 7 && std::string(argv[1]) == "group")
+		return GroupTest(argv[2], argv[3], argv[4], argv[5], argv[6]);
 	if (argc >= 6 && std::string(argv[1]) == "chat")
 		return Chat(argv[2], argv[3], argv[4], argv[5], argc > 6 ? atoi(argv[6]) : 300);
 	if (argc >= 7 && std::string(argv[1]) == "travel")
