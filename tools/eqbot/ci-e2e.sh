@@ -157,7 +157,7 @@ if [ -z "$kb_before" ] || [ $((kb_after - kb_before)) -gt 20000 ]; then	# (72 MB
   echo "the zone grew by $((kb_after - kb_before)) kB"
   exit 1
 fi
-echo "-- zones given back their monsters of the era (patches 032 and 033): the zone loads them all"
+echo "-- zones given back their monsters of the era (patches 032 to 034): the zone loads them all"
 visit() {	# <zone> <x> <y> <z> <least number of NPCs at the entrance> <a name that must be there> <port>
   wine ./zone.exe . 127.0.0.1 "$7" 127.0.0.1 > "logs/zone-$1.log" 2>&1 < /dev/null &
   sleep 12
@@ -173,4 +173,5 @@ visit() {	# <zone> <x> <y> <z> <least number of NPCs at the entrance> <a name th
 sleep 5
 visit cazicthule -62 71 4 190 a_lizard 7001
 visit feerrott 905 1051 22 250 . 7002
+visit eastwastes -4296 -5049 147 300 . 7004
 echo "== end-to-end OK"

@@ -33,6 +33,10 @@ Patches 013-018: Skyshrine, The Hole, Sleeper's Tomb, Nurga, Droga, Plane of Mis
 Patches 032 and 033: Cazic-Thule (Quarm keeps the old temple as `cazicthule_old`, third argument) and the
 Feerrott. Checked against the ShowEQ capture: its 32 names of the "Lost Temple of CazicThule" are all there,
 at its levels.
+Patch 034: Eastern Wastes (`WITH_POINTS=329660`: Dobbin Crossaxe, of the Coldain ring quests, whom a script brings in
+Quarm). The dump had the armies of its ring war standing there for good (36 Kromrif Death Squad, 21 Tanik Greskil),
+84 invisible men of level 60, and 295 points of 716 that spawned nothing. The capture has no zone of Velious: here
+Quarm is the only source.
 Generate a zone's patch before applying it: the generator reads our tables, and once a patch is in,
 the NPCs it imported look like ours (a regenerated patch would no longer carry them).
 `test_zone_patch.sh <patch> <zone> <zone id>` applies a patch twice to copies of the tables and counts
