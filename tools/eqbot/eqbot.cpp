@@ -3055,6 +3055,11 @@ namespace
 			BotLog(charname, st.zone, "action=BackToCamp from=%.0f,%.0f,%.0f", meX, meY, meZ);
 			meX = campX; meY = campY; meZ = campZ;
 		}
+		// The last place where it stood on something. The way to a gnoll at the top of the hollow trunk of Blackburrow left the
+		// leader of a group hanging in the trunk, nothing within 30 units below: no way out of there, and the group waited
+		// around it for an hour.
+		auto hanging = [&]() { return walker.solid && map.Ground(meX, meY, meZ) < meZ - zAbove - 10; };
+		float firmX = campX, firmY = campY, firmZ = campZ;
 		auto walkTo = [&](float tx, float ty, float tz, float step, float stop) {
 			float dx = tx - meX, dy = ty - meY, dist = sqrtf(dx * dx + dy * dy);
 			noWay = false;
@@ -3071,8 +3076,17 @@ namespace
 			{
 				// where we stand: the surface under us (our z may be a target's, or one from before the map)
 				float feet = map.Feet(meX, meY, meZ, zAbove), fromX = meX, fromY = meY, fromZ = meZ;
+				if (!hanging()) { firmX = meX; firmY = meY; firmZ = meZ; }
 				BotWalker::Step r = walker.Walk(map, meX, meY, feet, tx, ty, s, NowMs(), walker.solid && tz != meZ ? tz : BotMap::kNoGround);
 				noWay = r.stuck;
+				if (r.stuck && hanging())
+				{
+					BotLog(charname, st.zone, "action=BackOnGround from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f", meX, meY, meZ, firmX, firmY, firmZ);
+					meX = firmX; meY = firmY; meZ = firmZ;
+					walker.Reset();
+					sendPos(tx, ty, false);
+					return false;
+				}
 				if (r.newDetour)
 					BotLog(charname, st.zone, "action=Detour turn=%d pos=%.0f,%.0f,%.0f", r.turn, fromX, fromY, fromZ);
 				if (r.search)
