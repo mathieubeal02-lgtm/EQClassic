@@ -1463,10 +1463,11 @@ namespace
 			z.Send(kClientTarget, aim, sizeof(aim));
 			got = z.Poll(500);
 			DeleteAll(got);
-			// The fear can be resisted like any spell: cast again, up to three times.
+			// The fear can be resisted like any spell, 37% of the time at level 1 (CalcResistValue): cast again, up to ten
+			// times (with three, one run in twenty failed here).
 			bool feared = false;
 			std::string said;
-			for (int tries = 0; tries < 3 && !feared; tries++)
+			for (int tries = 0; tries < 10 && !feared; tries++)
 			{
 				Say(z, charname, "#castspell 304");
 				got = Collect(z, 10000, [&](const std::vector<Packet*>& g) { return control(g, 102); });
