@@ -34,6 +34,7 @@ public:
 
 	Group*	GetGroupByClient(Client* client);
 	Group*  GetGroupByID(int32 group_id);
+	void	ForgetGroupMember(Client* client);	// in every group of the zone
 	void    AddGroup(Group*);
 	void    AddGroup(Group*, int);
 
