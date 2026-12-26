@@ -157,4 +157,20 @@ if [ -z "$kb_before" ] || [ $((kb_after - kb_before)) -gt 20000 ]; then	# (72 MB
   echo "the zone grew by $((kb_after - kb_before)) kB"
   exit 1
 fi
+echo "-- zones given back their monsters of the era (patches 032 and 033): the zone loads them all"
+visit() {	# <zone> <x> <y> <z> <least number of NPCs at the entrance> <a name that must be there> <port>
+  wine ./zone.exe . 127.0.0.1 "$7" 127.0.0.1 > "logs/zone-$1.log" 2>&1 < /dev/null &
+  sleep 12
+  # the profile's place: y, x, z at 2408 and the zone's name at 2424
+  db eqclassic -e "UPDATE character_ SET zonename = '', profile = INSERT(INSERT(profile, 2409, 12, UNHEX('$(python3 -c "import struct,sys; print(struct.pack('<3f', $3, $2, $4).hex())")')),
+                   2425, 15, RPAD('$1', 15, '\\0')) WHERE name = '$CHAR';"
+  "$EQBOT" hunt 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR" 40 > "logs/eqbot-$1.log" 2>&1 || true
+  local n
+  n=$(sed -n "s/.*zone=$1 action=EnterZone .*npcs=\([0-9]*\).*/\1/p" "logs/eqbot-$1.log" | head -1)
+  echo "$1: ${n:-no} NPCs, $(grep -c "$6" "logs/eqbot-$1.log") lines about $6"
+  if [ "${n:-0}" -lt "$5" ]; then cat "logs/eqbot-$1.log"; exit 1; fi
+}
+sleep 5
+visit cazicthule -62 71 4 190 a_lizard 7001
+visit feerrott 905 1051 22 250 . 7002
 echo "== end-to-end OK"
