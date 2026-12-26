@@ -220,7 +220,7 @@ namespace EQC
 				}
 				else
 				{
-					memset(outpacket->pBuffer, 0, outpacket->size);
+					safe_delete_array(outpacket->pBuffer);	// the packet takes over the caller's list
 					outpacket->pBuffer = (uchar*)gs_struct;
 
 					this->QueuePacket(outpacket);

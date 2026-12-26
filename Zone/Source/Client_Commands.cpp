@@ -2457,7 +2457,7 @@ void Client::ProcessCommand(char* message)
 		if (sep.arg[2][0] == 0)
 			Message(BLACK, "Usage: #chat channum message");
 		else {
-			if (!worldserver.SendChannelMessage(0, 0, (uint8) atoi(sep.arg[1]), 0, 0, sep.argplus[2]))
+			if (!worldserver.SendChannelMessage(0, 0, (uint8) atoi(sep.arg[1]), 0, 0, "%s", sep.argplus[2]))
 				Message(BLACK, "Error: World server disconnected");
 		}
 	}

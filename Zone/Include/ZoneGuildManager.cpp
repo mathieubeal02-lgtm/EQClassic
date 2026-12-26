@@ -22,6 +22,8 @@ namespace EQC
 	{
 		ZoneGuildManager::ZoneGuildManager()
 		{
+			this->guild_database = 0;
+			this->GuildList = 0;
 			this->InitZoneDatabase();
 			this->TotalGuids = 0; // Init Value
 			this->LoadGuilds(); // Init the Guilds List by Zero'ing it out and setting some defaults

@@ -80,6 +80,7 @@ bool isAlphabetic(string check)
 	return verify;
 }
 
+// (what a player wrote never goes as a format: a "%s" in it would read whatever lies on the stack)
 void Client::ChannelMessageReceived(int8 chan_num, int8 language, char* message, char* targetname) 
 {
 	if(!message)
@@ -101,7 +102,7 @@ void Client::ChannelMessageReceived(int8 chan_num, int8 language, char* message,
 
 		if (chan_num == MessageChannel_SHOUT || chan_num == MessageChannel_AUCTION) // Shout, auction
 		{ 
-			entity_list.ChannelMessage(this, chan_num, language, message);
+			entity_list.ChannelMessage(this, chan_num, language, "%s", message);
 		}
 		else if (chan_num == MessageChannel_SAY) // say
 		{
@@ -147,16 +148,16 @@ void Client::ChannelMessageReceived(int8 chan_num, int8 language, char* message,
 				//Yeahlight: PC has an NPC pet to talk through
 				if(myPet && myPet->IsNPC())
 				{
-					entity_list.ChannelMessage(myPet, chan_num, language, message);
+					entity_list.ChannelMessage(myPet, chan_num, language, "%s", message);
 				}
 				else
 				{
-					entity_list.ChannelMessage(this, chan_num, language, message);
+					entity_list.ChannelMessage(this, chan_num, language, "%s", message);
 				}
 			}
 			else
 			{
-				entity_list.ChannelMessage(this, chan_num, language, message);
+				entity_list.ChannelMessage(this, chan_num, language, "%s", message);
 			}	
 		
 			// Harakiri Quest Event SAY
@@ -175,7 +176,7 @@ void Client::ChannelMessageReceived(int8 chan_num, int8 language, char* message,
 		}
 		else if (chan_num == MessageChannel_OCC) // Quagmire - moved ooc to worldwide since moved guildsay to, err, guilds
 		{ 
-			entity_list.ChannelMessage(this, chan_num, language, message);
+			entity_list.ChannelMessage(this, chan_num, language, "%s", message);
 			//Yeahlight: OOC is not a global channel
 			//if (!worldserver.SendChannelMessage(this, 0, 5, 0, language, message))
 			//{
@@ -192,7 +193,7 @@ void Client::ChannelMessageReceived(int8 chan_num, int8 language, char* message,
 			{
 				Message(BLACK, "Error: You dont have permission to speak to the guild.");
 			}
-			else if (!worldserver.SendChannelMessage(this, targetname, chan_num, guilddbid, language, message))
+			else if (!worldserver.SendChannelMessage(this, targetname, chan_num, guilddbid, language, "%s", message))
 			{
 				Message(BLACK, "Error: World server disconnected");
 			}
@@ -361,7 +362,7 @@ void Client::ChannelMessageReceived(int8 chan_num, int8 language, char* message,
 					//printf("* Tried to use a pet command for %s\n", mypet->GetName());
 				}
 			}
-			else if (!worldserver.SendChannelMessage(this, targetname, chan_num, 0, language, message))
+			else if (!worldserver.SendChannelMessage(this, targetname, chan_num, 0, language, "%s", message))
 			{
 				Message(BLACK, "Error: World server disconnected");
 			}
@@ -372,7 +373,7 @@ void Client::ChannelMessageReceived(int8 chan_num, int8 language, char* message,
 			{
 				Message(BLACK, "Error: Only GMs can use this channel");
 			}
-			else if (!worldserver.SendChannelMessage(this, targetname, chan_num, 0, language, message))
+			else if (!worldserver.SendChannelMessage(this, targetname, chan_num, 0, language, "%s", message))
 			{
 				Message(BLACK, "Error: World server disconnected");
 			}

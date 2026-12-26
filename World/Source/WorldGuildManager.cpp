@@ -19,6 +19,7 @@ namespace EQC
 		//Constructor
 		WorldGuildManager::WorldGuildManager()
 		{
+			this->guilds = 0;
 		}
 
 		// Destructor

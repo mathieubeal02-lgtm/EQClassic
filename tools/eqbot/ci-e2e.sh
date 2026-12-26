@@ -144,4 +144,17 @@ fi
 echo "-- a weapon taken back from our corpse hits like a weapon"
 sleep 5
 "$EQBOT" wield 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
+echo "-- three hundred lines of chat cost the zone no memory"
+sleep 5
+zone_kb() { ps -eo pid,args | awk '/zone[.]exe/ {print $1}' | while read -r p; do awk '/RssAnon/{print $2}' "/proc/$p/status"; done | sort -n | tail -1; }
+"$EQBOT" chat 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR" 20	# (the zone is up and has loaded what it needs)
+sleep 5
+kb_before=$(zone_kb)
+"$EQBOT" chat 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR" 300
+kb_after=$(zone_kb)
+echo "zone: $kb_before kB before, $kb_after kB after"
+if [ -z "$kb_before" ] || [ $((kb_after - kb_before)) -gt 20000 ]; then	# (72 MB when each line kept a list of guilds)
+  echo "the zone grew by $((kb_after - kb_before)) kB"
+  exit 1
+fi
 echo "== end-to-end OK"

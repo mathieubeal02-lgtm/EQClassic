@@ -206,7 +206,7 @@ void QuestManager::say(const char *str, int8 language) {
 
 	char *data = 0;
 	MakeAnyLenString(&data, str);
-	entity_list.ChannelMessage(owner, SAY, language, data);
+	entity_list.ChannelMessage(owner, SAY, language, "%s", data);
 }
 
 void QuestManager::me(const char *str) {

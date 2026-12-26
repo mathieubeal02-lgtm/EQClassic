@@ -2094,6 +2094,42 @@ namespace
 		z.Send(kChannelMessage, &b[0], b.size());
 	}
 
+	// ---- chat: says so many lines, each of which must come back as it was written, percent signs and all. The zone read the
+	// guilds again for each line without freeing them (240 KB): ci-e2e.sh looks at its memory before and after ----
+	int Chat(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname, int lines)
+	{
+		EqSession z;
+		ZoneState st;
+		if (!EnterZone(host, user, pass, charname, z, st))
+			return 1;
+		{ std::vector<Packet*> early = z.PollFor(1500); DeleteAll(early); }
+		int back = 0;
+		std::string wrong;
+		auto hear = [&](int ms) {
+			std::vector<Packet*> got = z.PollFor(ms);
+			for (size_t i = 0; i < got.size(); i++)
+			{
+				const Packet* p = got[i];
+				if (p->opcode != kChannelMessage || p->size <= 70 || p->pBuffer[66] != 8)
+					continue;
+				std::string text((const char*)p->pBuffer + 70, strnlen((const char*)p->pBuffer + 70, p->size - 70));
+				if (text == "100% sure, %s and %d: line " + std::to_string(back)) back++;
+				else if (wrong.empty()) wrong = text;
+			}
+			DeleteAll(got);
+		};
+		for (int i = 0; i < lines; i++)
+		{
+			SendChat(z, charname, 8, "", "100% sure, %s and %d: line " + std::to_string(i));
+			hear(30);
+		}
+		for (int i = 0; i < 100 && back < lines && wrong.empty(); i++)
+			hear(100);
+		Step(back == lines, "chat", std::to_string(back) + " of " + std::to_string(lines) + " lines came back as written" + (wrong.empty() ? "" : "; first other one: " + wrong));
+		z.Disconnect();
+		return failures ? 1 : 0;
+	}
+
 	const char* ClassName(int c)
 	{
 		static const char* n[] = { "?", "warrior", "cleric", "paladin", "ranger", "shadowknight", "druid", "monk", "bard",
@@ -5241,6 +5277,7 @@ namespace
 		                "       eqbot play   <login-host> <user> <password> <character>\n"
 		                "       eqbot test   <login-host> <user> <password> <character>\n"
 		                "       eqbot wield  <login-host> <user> <password> <character>\n"
+		                "       eqbot chat   <login-host> <user> <password> <character> [lines=300]\n"
 		                "       eqbot walk   <login-host> <user> <password> <character> <waypoints file> [seconds=60]\n"
 		                "       eqbot hunt   <login-host> <user> <password> <character> [seconds=300]\n"
 		                "       eqbot cast   <login-host> <user> <password> <character> <gem> <spell id>\n"
@@ -5261,6 +5298,8 @@ int main(int argc, char** argv)
 		return Test(argv[2], argv[3], argv[4], argv[5]);
 	if (argc >= 6 && std::string(argv[1]) == "wield")
 		return Wield(argv[2], argv[3], argv[4], argv[5]);
+	if (argc >= 6 && std::string(argv[1]) == "chat")
+		return Chat(argv[2], argv[3], argv[4], argv[5], argc > 6 ? atoi(argv[6]) : 300);
 	if (argc >= 7 && std::string(argv[1]) == "travel")
 		return Travel(argv[2], argv[3], argv[4], argv[5], argv[6], argc > 7 ? argv[7] : "../botd/paths/zonelines.tsv");
 	if (argc >= 8 && std::string(argv[1]) == "tell")
