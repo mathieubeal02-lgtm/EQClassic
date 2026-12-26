@@ -146,6 +146,30 @@ int main()
 		through += solid.Walk(dungeon, x, y, feet, 50, 0, 7.5f, steps * 250L, 0).through;
 	EXPECT(BotMap::Dist(x, y, 50, 0) <= 1 && through == 0);
 
+	// up a ramp of 6 for 4, with the lower floor going on under it: onto it by long steps too, not under it
+	faces.clear();
+	Tri(-200, -200, 0, 200, -200, 0, 200, 200, 0);
+	Tri(-200, -200, 0, 200, 200, 0, -200, 200, 0);
+	Tri(0, -200, 0, 20, -200, 30, 20, 200, 30);
+	Tri(0, -200, 0, 20, 200, 30, 0, 200, 0);
+	Tri(20, -200, 30, 200, -200, 30, 200, 200, 30);
+	Tri(20, -200, 30, 200, 200, 30, 20, 200, 30);
+	Tri(-200, -200, 60, 200, -200, 60, 200, 200, 60);
+	Tri(-200, -200, 60, 200, 200, 60, -200, 200, 60);
+	BotMap ramp;
+	EXPECT(WriteMap(file) && ramp.Load(file));
+	remove(file);
+	EXPECT(ramp.Covered());
+	for (float s = 3; s < 16; s += 2)
+	{
+		BotWalker up;
+		up.solid = true;
+		x = -50; y = 0; feet = 0;
+		for (steps = 0; steps < 100 && BotMap::Dist(x, y, 60, 0) > 1; steps++)
+			up.Walk(ramp, x, y, feet, 60, 0, s, steps * 250L, 30);
+		EXPECT(BotMap::Dist(x, y, 60, 0) <= 1 && feet == 30);
+	}
+
 	// a zone line on the way: round it, never in it; and out of it for who stands inside
 	map.lines.push_back(BotMap::Line{ 70, 0, 12 });
 	EXPECT(!map.Walkable(30, 0, 0, 110, 0, BotWalker::kStepUp, BotWalker::kEye, z));

@@ -30,7 +30,7 @@ install_to() {
   mkdir -p "$to" && to=$(realpath "$to") || return 1
   [ -s "$to/logs/world/population.pid" ] && "$to/population.sh" status | grep -q '^running' && { echo "stop it first: $to/population.sh stop"; return 1; }
   ../eqbot/build.sh "$to/eqbot.new" > /dev/null && mv "$to/eqbot.new" "$to/eqbot" || return 1
-  for f in *.py *.sh *.txt chat paths; do rm -rf "${to:?}/$f"; cp -rp "$f" "$to/"; done
+  for f in *.py *.sh *.txt *.example chat paths; do rm -rf "${to:?}/$f"; cp -rp "$f" "$to/"; done
   [ -e "$to/bots.ini" ] || cp bots.ini.example "$to/bots.ini"
   [ -e "$to/world.ini" ] || sed 's#^eqbot *=.*#eqbot = ./eqbot#' world.ini.example > "$to/world.ini"
   echo "installed in $to: $to/population.sh start"

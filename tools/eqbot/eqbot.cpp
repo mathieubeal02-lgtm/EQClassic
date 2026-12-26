@@ -3133,9 +3133,16 @@ namespace
 			z.Send((int16)0x3721, c, sizeof(c));
 		};
 		float keepAway = kKeepAway, passBy = kPassBy;	// (less in a dungeon, below: its walls keep apart, and its mobs stand close)
-		auto nearDanger = [&](float x, float y, float range) {
+		BotMap map;
+		LoadZoneMap(map, st.zone);
+		// on another floor of a dungeon, with the ground between: it does not notice who stands there. A group turned about for
+		// half an hour on the upper floor of Blackburrow, away from a named under its feet
+		auto otherFloor = [&](const Mobile& m, float x, float y, float z) {
+			return map.Covered() && fabsf(m.z - z) > 20 && map.Blocked(m.x, m.y, m.z + 3, x, y, z + 3);
+		};
+		auto nearDanger = [&](float x, float y, float z, float range) {
 			for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
-				if (fabsf(it->second.x - x) < range && fabsf(it->second.y - y) < range && isDanger(it->first))
+				if (fabsf(it->second.x - x) < range && fabsf(it->second.y - y) < range && isDanger(it->first) && !otherFloor(it->second, x, y, z))
 					return true;
 			return false;
 		};
@@ -3146,8 +3153,6 @@ namespace
 					return it->first;
 			return 0;
 		};
-		BotMap map;
-		LoadZoneMap(map, st.zone);
 		{
 			// round the zone lines, not through them: back from town, the shortest way led into the tunnel again
 			std::vector<ZoneLine> known = LoadZoneLines(getenv("EQBOT_ZONELINES") ? getenv("EQBOT_ZONELINES") : "../botd/paths/zonelines.tsv");
@@ -4115,7 +4120,7 @@ namespace
 				for (std::map<int, Mobile>::iterator it = mobs.begin(); it != mobs.end(); ++it)
 				{
 					float d = sqrtf((it->second.x - meX) * (it->second.x - meX) + (it->second.y - meY) * (it->second.y - meY));
-					if (d < nearest && (member ? isDeadly(it->first) : isDanger(it->first))) { nearest = d; dangerId = it->first; }
+					if (d < nearest && (member ? isDeadly(it->first) : isDanger(it->first)) && !otherFloor(it->second, meX, meY, meZ)) { nearest = d; dangerId = it->first; }
 				}
 				if (dangerId)
 				{
@@ -4241,7 +4246,7 @@ namespace
 					int lid = member && grouped ? playerByName(leaderName) : 0;
 					if ((!lid || fabsf(players[lid].x - it->second.x) + fabsf(players[lid].y - it->second.y) < 150) &&
 					    !(hs.corpseRetryAt.count(it->second.name) && now < hs.corpseRetryAt[it->second.name]) &&
-					    !nearDanger(it->second.x, it->second.y, 60))	// not while what killed us stands by it
+					    !nearDanger(it->second.x, it->second.y, it->second.z, 60))	// not while what killed us stands by it
 						{ corpseId = it->first; corpseHolds = holds; }
 				}
 				if (corpseId && !underAttack)
@@ -4315,7 +4320,7 @@ namespace
 						continue;
 					if (faction.count(it->first) && faction[it->first] > 0)
 						continue;	// (asked when it was too strong for us)
-					if (nearDanger(m.x, m.y, keepAway))
+					if (nearDanger(m.x, m.y, m.z, keepAway))
 						continue;	// it would bring us next to a named that kills us
 					float fromCamp = sqrtf((m.x - campX) * (m.x - campX) + (m.y - campY) * (m.y - campY));
 					if (fromCamp > campRadius || nearZoneLine(m.x, m.y))
@@ -4367,7 +4372,7 @@ namespace
 						{
 							roamX = campX; roamY = campY;	// in the rock
 						}
-						if (nearZoneLine(roamX, roamY) || nearDanger(roamX, roamY, keepAway)) { roamX = campX; roamY = campY; }
+						if (nearZoneLine(roamX, roamY) || nearDanger(roamX, roamY, campZ, keepAway)) { roamX = campX; roamY = campY; }
 						if (now - lastNoPrey > 30000)
 							BotLog(charname, st.zone, "action=NoPrey roam=%.0f,%.0f", roamX, roamY);
 						lastNoPrey = now;
