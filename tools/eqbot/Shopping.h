@@ -39,14 +39,18 @@ inline int EmptyBuySlots(const std::set<int>& worn)
 
 // The next purchase: for the first empty slot something here fits, the dearest piece within its share of the purse
 // (half of it for the weapon, a third for a piece of armor: the tunic and the leggings before a bracelet).
+// Bare hands: nine tenths for a weapon, and nothing else before it when saveForWeapon (LivesByWeapon).
 // Returns the index of the offer and sets `slot`, or -1.
-inline int PickOffer(const std::vector<Offer>& offers, const std::set<int>& worn, int purse, int& slot)
+inline int PickOffer(const std::vector<Offer>& offers, const std::set<int>& worn, int purse, int& slot, bool saveForWeapon = false)
 {
+	saveForWeapon = saveForWeapon && !worn.count(13);
 	for (size_t i = 0; i < sizeof(kBuyOrder) / sizeof(kBuyOrder[0]); i++)
 	{
 		if (worn.count(kBuyOrder[i]))
 			continue;
-		int share = kBuyOrder[i] == 13 ? purse / 2 : purse / 3, best = -1;
+		if (saveForWeapon && kBuyOrder[i] != 13)
+			return -1;
+		int share = kBuyOrder[i] != 13 ? purse / 3 : saveForWeapon ? purse / 10 * 9 : purse / 2, best = -1;
 		for (size_t k = 0; k < offers.size(); k++)
 			if ((offers[k].slots & (1u << kBuyOrder[i])) && offers[k].cost > 0 && offers[k].cost <= share &&
 			    (best < 0 || offers[k].cost > offers[best].cost))

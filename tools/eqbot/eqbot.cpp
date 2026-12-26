@@ -2173,7 +2173,7 @@ namespace
 		int kills, loots, items, deaths, hitsDealt, damageDealt, hitsTaken, damageTaken, refused, recovered, equipped, assists, casts, throughWall;
 		long expGained;
 		bool campSet;	// the camp is where the first life began: the bot goes back there after a death
-		float campX, campY, campZ;
+		float campX, campY, campZ, campRadius;	// campRadius: how far from there its prey may be
 		int itemsAtTown = 0;	// `items` at the last trip to town
 		int specials = 0;	// kicks and the like
 		bool homeSet = false;
@@ -2195,7 +2195,7 @@ namespace
 		std::map<std::pair<std::string, int>, long> buffUntil;	// the buffs we cast, by who has them and spell, and until when they last (a death takes them)
 		int caution = 0, easyKills = 0;	// levels below its own a bot looks for its prey: one more after each lost fight, one less after ten won with half its health
 		HuntStats() : kills(0), loots(0), items(0), deaths(0), hitsDealt(0), damageDealt(0), hitsTaken(0), damageTaken(0),
-		              refused(0), recovered(0), equipped(0), assists(0), casts(0), throughWall(0), expGained(0), campSet(false), campX(0), campY(0), campZ(0), sayDeath(false),
+		              refused(0), recovered(0), equipped(0), assists(0), casts(0), throughWall(0), expGained(0), campSet(false), campX(0), campY(0), campZ(0), campRadius(800), sayDeath(false),
 		              wantTown(false), lastTown(0), townTrips(0), helpX(0), helpY(0) {}
 	};
 
@@ -2533,7 +2533,7 @@ namespace
 		if (pp.size() >= 2420) { memcpy(&meY, &pp[2408], 4); memcpy(&meX, &pp[2412], 4); memcpy(&meZ, &pp[2416], 4); }
 		if (!hs.campSet)
 		{
-			// the camp: EQBOT_CAMP (<zone> or <zone>:x,y,z), else where we are bound when it is this zone, else
+			// the camp: EQBOT_CAMP (<zone> or <zone>:x,y,z[,radius]), else where we are bound when it is this zone, else
 			// here. Not simply where the session began: a permanent bot begins where the last one ended, and its
 			// camp went from place to place, across the zone from the guards and the merchants.
 			hs.campX = meX; hs.campY = meY; hs.campZ = meZ; hs.campSet = true;
@@ -2551,14 +2551,15 @@ namespace
 			if (const char* camp = getenv("EQBOT_CAMP"))
 			{
 				char zone[32] = "";
-				float x, y, z;
-				int n = sscanf(camp, "%31[^:]:%f,%f,%f", zone, &x, &y, &z);
+				float x, y, z, r;
+				int n = sscanf(camp, "%31[^:]:%f,%f,%f,%f", zone, &x, &y, &z, &r);
 				if (n >= 1) hs.campZone = zone;
-				if (n == 4) { hs.campX = x; hs.campY = y; hs.campZ = z; }
+				if (n >= 4) { hs.campX = x; hs.campY = y; hs.campZ = z; }
+				if (n == 5 && r >= 50) hs.campRadius = r;	// the upper floor of a dungeon
 			}
 		}
 		float campX = hs.campX, campY = hs.campY, campZ = hs.campZ;
-		const float campRadius = 800;
+		const float campRadius = hs.campRadius;
 		float roamX = campX, roamY = campY;
 		int myLevel = pp.size() > 60 ? pp[60] : 1;
 		int myHp = 100, myMaxHp = 0;	// percent; unknown until the zone sends our HP
@@ -3553,7 +3554,16 @@ namespace
 					{
 						// something we can wear and have nothing of: on at once, as a player would
 						int from = (short)(b[134] | (b[135] << 8));
-						if (from >= 1 && from <= 21)	// the zone put it on by itself
+						if (from == 13 && !FitsSlot(b, p->size, 13) && !worn.count(14) && FitsSlot(b, p->size, 14))
+						{
+							// (a Fire Beetle Eye in the empty main hand: the zone would not swing for us any more)
+							MoveItem(z, 13, 14);
+							worn.insert(14);
+							NoteGear(gear, 14, b);
+							ShowWorn(z, st.myId, 14, b);
+							BotLog(charname, st.zone, "action=Unequip item=%d from=13 to=14 why=no weapon", b[130] | (b[131] << 8));
+						}
+						else if (from >= 1 && from <= 21)	// the zone put it on by itself
 						{
 							worn.insert(from);
 							NoteGear(gear, from, b);
@@ -5326,7 +5336,7 @@ namespace
 			// Something for each empty worn slot (the zone puts a purchase on by itself when its slot is free)
 			static const int one[] = { 1 };
 			// (not at the first merchant when others are named: the first is known for its food)
-			for (int slot = 0, pick; (prefer.size() < 2 || rank(mer) > 0) && bought < 14 && !g_leave && (pick = PickOffer(offers, worn, (int)std::min(purse, 1000000L), slot)) >= 0;)
+			for (int slot = 0, pick; (prefer.size() < 2 || rank(mer) > 0) && bought < 14 && !g_leave && (pick = PickOffer(offers, worn, (int)std::min(purse, 1000000L), slot, LivesByWeapon(townClass))) >= 0;)
 			{
 				if (buy(offers[pick].shopSlot, offers[pick].item, "gear", one, 1))
 				{

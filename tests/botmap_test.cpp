@@ -306,6 +306,13 @@ int main()
 		EXPECT(PickOffer(shop, armed, 4500, slot) == 2 && slot == 17);
 		EXPECT(PickOffer(shop, armed, 10000, slot) == 3 && slot == 17);
 		EXPECT(PickOffer(shop, armed, 1000, slot) == -1 && PickOffer(shop, bare, 100, slot) == -1);
+		// a warrior that lost its sword: it saves for another before it buys a tunic
+		EXPECT(PickOffer(shop, bare, 350, slot, true) == 0 && slot == 13);
+		EXPECT(PickOffer(shop, bare, 100, slot, true) == -1);
+		EXPECT(PickOffer(std::vector<Offer>(shop.begin() + 2, shop.end()), bare, 10000, slot, true) == -1);
+		EXPECT(PickOffer(std::vector<Offer>(shop.begin() + 2, shop.end()), bare, 10000, slot) == 1 && slot == 17);
+		EXPECT(PickOffer(shop, armed, 4500, slot, true) == 2 && slot == 17);
+		EXPECT(LivesByWeapon(1) && LivesByWeapon(9) && !LivesByWeapon(7) && !LivesByWeapon(2) && !LivesByWeapon(12));
 		EXPECT(EmptyBuySlots(bare) == 14 && EmptyBuySlots(armed) == 13);
 	}
 

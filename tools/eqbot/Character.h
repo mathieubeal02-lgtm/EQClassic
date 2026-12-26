@@ -104,4 +104,8 @@ inline int SpecialAttack(int cls, int level, int& reuseMs)
 
 inline bool Taunts(int cls) { return cls == 1 || cls == 3 || cls == 5; }
 
+// Bare-handed, they save for a weapon before anything else (warrior, paladin, ranger, shadow knight, rogue). A monk's fists
+// do better, and the money of the others goes to their spells first.
+inline bool LivesByWeapon(int cls) { return cls == 1 || (cls >= 3 && cls <= 5) || cls == 9; }
+
 #endif

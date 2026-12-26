@@ -18,7 +18,8 @@ curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.
 # The camps a bot climbs, in order: <zone> = <levels> <town or -> <merchants to try first or -> [camp x,y,z or -] [size of groups] [their camp x,y,z] [their level]
 # (a second camp in the same zone: <zone>.<any name>. The town: next door, or the way there: innothule,grobb.
 # The merchants: separated by commas; the first for food, the others for the weapons, spells and armor it lacks.
-# The camp: what the bot hunts around; without it, where it is bound. The first step has none: it is where the bots
+# The camp: what the bot hunts around, up to 800 units from it or to the radius given (260 for the upper floor of
+# a dungeon); without it, where it is bound. The first step has none: it is where the bots
 # that lost their equipment go back to. The size of groups: the bots of that camp invite each other, up to so many.
 # Their camp: a full group, of bots of at least that level, goes there together, and comes back when one is left)
 # A mob 4 levels below a bot of level 1 to 12 teaches it nothing: most of what lives in the south of Innothule is
