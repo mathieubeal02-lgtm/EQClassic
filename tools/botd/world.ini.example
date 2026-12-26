@@ -18,7 +18,8 @@ curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.
 # The camps a bot climbs, in order: <zone> = <levels> <town or -> <merchants to try first or -> [camp x,y,z or -] [size of groups] [their camp x,y,z] [their level]
 # (a second camp in the same zone: <zone>.<any name>. The town: next door, or the way there: innothule,grobb.
 # The merchants: separated by commas; the first for food, the others for the weapons, spells and armor it lacks.
-# The camp: what the bot hunts around; without it, where it is bound. The first step has none: it is where the bots
+# The camp: what the bot hunts around, up to 800 units from it or to the radius given (260 for the upper floor of
+# a dungeon); without it, where it is bound. The first step has none: it is where the bots
 # that lost their equipment go back to. The size of groups: the bots of that camp invite each other, up to so many.
 # Their camp: a full group, of bots of at least that level, goes there together, and comes back when one is left)
 # A mob 4 levels below a bot of level 1 to 12 teaches it nothing: most of what lives in the south of Innothule is
@@ -31,3 +32,18 @@ curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.
 # in minutes, by the orcs (1395,-1263) as by the snakes (601,-998). They need the spells of their level first.
 [ladder]
 innothule = 1-12 grobb Ootok,Barsk,Tokun,Hoart,Jarlok - 3 214,1556,-25 8
+
+# The people of Qeynos: twelve humans and half-elves, by fours who go well together (one who draws the monsters, a healer,
+# two who hit). bot_056 to bot_067, the numbers before them being the spare characters of the trials.
+[people.qeynos]
+bots = 12
+first = 56
+classes = warrior cleric wizard rogue paladin cleric monk halfelf-ranger warrior halfelf-druid monk wizard
+
+# The Qeynos Hills: by the gate up to level 4 (rats, wolves, beetles), then in front of Blackburrow, where the gnolls that come
+# out are of level 3 to 5: four humans of level 5 gain 25,000 an hour each there and die 0.7 times.
+# The merchants: food and drink, cloth, weapons, then the scrolls of each class.
+# Not inside Blackburrow at level 5: 5,000 an hour, 2.6 deaths.
+[ladder.qeynos]
+qeytoqrg = 1-4 qeynos2,qeynos Karn_Tassen,Sansa_Nusk,Iala_Lenard,Fhara_Semhart,Fesse_Bontex/cleric+paladin+druid+ranger,Bogen_Chazel/cleric,Rosdaria_Sepria/wizard,Pai_Berenis/wizard - 3
+qeytoqrg.gnolls = 5-12 qeynos2,qeynos Karn_Tassen,Sansa_Nusk,Iala_Lenard,Fhara_Semhart,Fesse_Bontex/cleric+paladin+druid+ranger,Bogen_Chazel/cleric,Rosdaria_Sepria/wizard,Pai_Berenis/wizard -961,3700,5 4

@@ -53,7 +53,7 @@ def main():
     check(w.step_for(bot).zone == 'feerrott', 'ladder: past the last step, the last zone')
     # several camps in one zone, and the bots without equipment
     many = world.World(cfg, dry=True)
-    many.ladder = [world.Step(k, v) for k, v in (('innothule', '1-4 grobb'), ('innothule.frogs', '5-7 grobb Ootok 1,2,3'), ('sro', '8-10 innothule,grobb'))]
+    many.peoples[0].ladder = [world.Step(k, v) for k, v in (('innothule', '1-4 grobb'), ('innothule.frogs', '5-7 grobb Ootok 1,2,3'), ('sro', '8-10 innothule,grobb'))]
     bot = many.bots[0]
     bot.home, bot.level = None, 6
     step = many.step_for(bot)
@@ -70,10 +70,45 @@ def main():
     check(many.step_for(bot).key == 'sro', 'ladder: without its equipment but its corpse in another zone: back there')
     bot.worn, bot.strayed = 9, 0
     check(many.step_for(bot).key == 'sro' and many.step_for(bot).town == 'innothule,grobb', 'ladder: equipped, its own camp')
+    # two peoples: each on its own ladder, and some of each online at every hour
+    both = configparser.ConfigParser()
+    both.optionxform = str
+    both.read_string('[world]\nbots = 16\n[ladder]\ninnothule = 1-12 grobb Ootok\n[people.qeynos]\nfirst = 56\nbots = 8\n'
+                     'classes = warrior cleric halfelf-ranger\n[ladder.qeynos]\nqeytoqrg = 1-4 qeynos2 Sneed\nblackburrow = 5-12 qeytoqrg,qeynos2 - - 4\n')
+    two = world.World(both, dry=True)
+    q = two.peoples[1]
+    check([b.name for b in q.bots][:2] == ['Botcd', 'Botce'] and len(two.bots) == 24 and q.classes[2] == 'halfelf-ranger', 'peoples: their own bots (%s...)' % q.bots[0].name)
+    check(q.bots[0].zone == 'qeytoqrg' and two.bots[0].zone == 'innothule', 'peoples: each starts in the first zone of its ladder')
+    q.bots[0].level = 6
+    check(two.step_for(q.bots[0]).zone == 'blackburrow' and two.step_for(two.bots[0]).zone == 'innothule', 'peoples: each climbs its own ladder')
+    q.bots[0].level = 1
+    evening = midnight + 20 * 3600
+    for i in range(24):
+        two.step(evening + i * 30)
+    check([sum(b.proc is not None for b in p.bots) for p in two.peoples] == [16, 8], 'peoples: all of both online at 20 h')
+    few = [two.wanted(midnight + 11 * 3600, p) for p in two.peoples]
+    check(few == [6, 3] and two.wanted(midnight + 11 * 3600) == 9, 'peoples: at 11 h a share of each (%s)' % few)
+    both['people.qeynos']['first'] = '16'
+    try:
+        world.World(both, dry=True)
+        check(False, 'peoples: a bot of two peoples is refused')
+    except SystemExit:
+        check(True, 'peoples: a bot of two peoples is refused')
+    # the example is what population.sh installs
+    example = configparser.ConfigParser()
+    example.optionxform = str
+    example.read(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'world.ini.example'))
+    ex = world.World(example, dry=True)
+    trolls, qeynos = ex.peoples
+    check(len(trolls.bots) == 16 and [b.name for b in qeynos.bots][::11] == ['Botcd', 'Botco'] and len(qeynos.classes) == len(qeynos.bots),
+          'example: 16 trolls, and 12 of Qeynos with a class each')
+    check(all(world.route(ex.graph, s.zone, t) for p in ex.peoples for s in p.ladder for t in s.town.split(',')), 'example: every camp has a way to its town')
+    b = qeynos.bots[0]
+    check([ex.step_for(b).key for b.level in (4, 5, 13)] == ['qeytoqrg', 'qeytoqrg.gnolls', 'qeytoqrg.gnolls'], 'example: the people of Qeynos go to the gnolls at level 5')
     # read_log: a bot that left during a trip to town is in town, with the level of its last zone-in
     with tempfile.TemporaryDirectory() as d:
         w.logs = d
-        check(world.Step('feerrott', '8-14 - - -3096,-1053,-9').camp == '-3096,-1053,-9' and w.ladder[0].camp == '', 'ladder: a camp, or none')
+        check(world.Step('feerrott', '8-14 - - -3096,-1053,-9').camp == '-3096,-1053,-9' and w.peoples[0].ladder[0].camp == '', 'ladder: a camp, or none')
         zone_in = 't=1 bot=Botaa zone=innothule action=EnterZone id=5 level=6 npcs=1\n'
         to_town = 't=2 bot=Botaa zone=grobb action=Zoned from=innothule to=grobb ms=9 pos=1,2\n'
         back = 't=3 bot=Botaa zone=innothule action=Zoned from=grobb to=innothule ms=9 pos=1,2\n'

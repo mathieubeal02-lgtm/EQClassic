@@ -12,13 +12,16 @@ town (milestone 5).
 world.ini (see world.ini.example):
     [world]   bots, first, host, password, eqbot, logs, session_minutes = MIN-MAX, tick_seconds,
               curve = 24 numbers, the share of the bots online at each hour (local time)
-    [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or -> [camp x,y,z or -] [size of its groups]
+    [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or -> [camp x,y,z[,radius] or -] [size of its groups]
               (a second camp in the same zone: <zone>.<any name> = ...)
               in the order the bots climb it; they start in the first zone
+    [people.<name>]  another people, elsewhere: bots, first, classes (what setup-accounts.sh makes of them), and its own
+    [ladder.<name>]  ladder. The curve holds for each people: at every hour some of each are online
 
 It never touches the database (setup-accounts.sh places the bots before the first run) and never
 kills a bot: sessions end by themselves. One line per decision on stdout and in <logs>/world.log:
     t=<epoch> bot=world zone=- action=Start|End|Move|Population ...
+--peoples prints who lives where, for population.sh: <name> <first> <bots> <classes or -> <first zone>.
 --dry-run HOURS plays the schedule against a simulated clock without starting any bot (the test);
 --verbose prints its decisions.
 Stops on Ctrl-C or TERM; the bots already playing finish their session. On USR1 they log out now
@@ -93,10 +96,20 @@ class Step:
         self.party_level = int(f[6]) if len(f) > 6 else 1	# from this level
 
 
+class People:
+    """The bots that share a ladder: the trolls of Innothule, the people of Qeynos."""
+    def __init__(self, name, spec, ladder):
+        self.name, self.ladder = name, ladder
+        self.first, self.count = int(spec.get('first', '1')), int(spec.get('bots', '16'))
+        self.classes = spec.get('classes', '').split()
+        self.bots = [Bot(i, self) for i in range(self.first, self.first + self.count)]
+
+
 class Bot:
-    def __init__(self, index, zone):
+    def __init__(self, index, people):
         self.index, self.name, self.account = index, bot_name(index), 'bot_%03d' % index
-        self.zone, self.level = zone, 1
+        self.people = people
+        self.zone, self.level = people.ladder[0].zone, 1
         self.home = None	# the ladder step of its last hunt
         self.worn = None	# how many worn slots were taken at its last zone-in
         self.proc, self.until, self.back_at, self.sessions, self.strayed = None, 0, 0, 0, 0
@@ -117,11 +130,20 @@ class World:
         self.curve = [float(x) for x in w.get('curve', DEFAULT_CURVE).split()]
         if len(self.curve) != 24:
             raise SystemExit('curve: 24 numbers, one per hour')
-        self.ladder = [Step(z, s) for z, s in cfg['ladder'].items()] if cfg.has_section('ladder') else [Step('innothule', '1-60')]
+        def ladder(section):
+            return [Step(z, s) for z, s in cfg[section].items()] if cfg.has_section(section) else [Step('innothule', '1-60')]
+        self.peoples = [People('world', w, ladder('ladder'))]
+        for section in cfg.sections():
+            if section.startswith('people.'):
+                name = section.split('.', 1)[1]
+                if not cfg.has_section('ladder.' + name):
+                    raise SystemExit('[%s]: no [ladder.%s]' % (section, name))
+                self.peoples.append(People(name, cfg[section], ladder('ladder.' + name)))
         self.lines = os.path.join(HERE, w.get('zonelines', 'paths/zonelines.tsv'))
         self.graph = load_lines(self.lines)
-        first, count = int(w.get('first', '1')), int(w.get('bots', '16'))
-        self.bots = [Bot(i, self.ladder[0].zone) for i in range(first, first + count)]
+        self.bots = [b for p in self.peoples for b in p.bots]
+        if len(set(b.index for b in self.bots)) != len(self.bots):
+            raise SystemExit('two peoples share a bot: check first and bots')
         self.out = None
         if not dry:
             os.makedirs(self.logs, exist_ok=True)
@@ -160,18 +182,22 @@ class World:
         already while it is at most a level short of it: a death takes a level back, and its corpse is there.
         Without its equipment: the first step, the beginners' (there it may live), unless it goes back to a corpse
         in another zone (strayed)."""
+        ladder = bot.people.ladder
         if bot.worn is not None and bot.worn < NAKED and not 0 < bot.strayed <= 3:
-            return self.ladder[0]
-        for s in self.ladder:
+            return ladder[0]
+        for s in ladder:
             if s.key == bot.home and s.min - 1 <= bot.level <= s.max:
                 return s
-        for s in self.ladder:
+        for s in ladder:
             if bot.level <= s.max:
                 return s
-        return self.ladder[-1]
+        return ladder[-1]
 
-    def wanted(self, now):
-        return int(round(len(self.bots) * self.curve[time.localtime(now).tm_hour]))
+    def wanted(self, now, people=None):
+        """How many should be online at this hour: of one people, or in all."""
+        if people is None:
+            return sum(self.wanted(now, p) for p in self.peoples)
+        return int(round(len(people.bots) * self.curve[time.localtime(now).tm_hour]))
 
     def start(self, bot, now):
         minutes = random.randint(*self.session)
@@ -179,7 +205,7 @@ class World:
         legs = route(self.graph, bot.zone, step.zone) if step.zone != bot.zone else []
         if step.zone != bot.zone and not legs:
             self.say(now, 'Move', bot=bot.name, result='no_route', **{'from': bot.zone, 'to': step.zone})
-            here = [s for s in self.ladder if s.zone == bot.zone]	# stay where it is
+            here = [s for s in bot.people.ladder if s.zone == bot.zone]	# stay where it is
             step = next((s for s in here if bot.level <= s.max), here[-1] if here else step)
         bot.until, bot.sessions, bot.home = now + minutes * 60, bot.sessions + 1, step.key
         self.say(now, 'Start', bot=bot.name, level=bot.level, zone=step.key, minutes=minutes, town=step.town or '-')
@@ -234,14 +260,18 @@ class World:
 
     def step(self, now):
         self.reap(now)
-        online = [b for b in self.bots if b.proc is not None]
-        want = self.wanted(now)
-        if len(online) < want:
-            rested = [b for b in self.bots if b.proc is None and now >= b.back_at]
-            pool = rested or [b for b in self.bots if b.proc is None]	# the hour asks for more than have rested
+        lacking = []
+        for p in self.peoples:
+            online = sum(b.proc is not None for b in p.bots)
+            if online < self.wanted(now, p):
+                lacking.append((online / self.wanted(now, p), p))
+        if lacking:
+            p = min(lacking, key=lambda l: l[0])[1]	# the people that lacks the most; one login a tick
+            rested = [b for b in p.bots if b.proc is None and now >= b.back_at]
+            pool = rested or [b for b in p.bots if b.proc is None]	# the hour asks for more than have rested
             if pool:
-                self.start(min(pool, key=lambda b: (b.back_at, b.index)), now)	# one login a tick
-        return len(online), want
+                self.start(min(pool, key=lambda b: (b.back_at, b.index)), now)
+        return sum(b.proc is not None for b in self.bots), self.wanted(now)
 
     def send_home(self, wait=90):
         """TERM to every bot playing (eqbot hunt logs out), KILL to who is still there after `wait` s."""
@@ -270,7 +300,8 @@ class World:
                 now = time.time()
                 online, want = self.step(now)
                 if now - last_report >= 600:
-                    self.say(now, 'Population', online=online, wanted=want, hour=time.localtime(now).tm_hour)
+                    of = {p.name: sum(b.proc is not None for b in p.bots) for p in self.peoples[1:]}
+                    self.say(now, 'Population', online=online, wanted=want, hour=time.localtime(now).tm_hour, **of)
                     last_report = now
                 until = now + self.tick
                 while time.time() < until and not stop[0]:
@@ -299,6 +330,10 @@ def main():
     cfg = configparser.ConfigParser()
     cfg.optionxform = str
     cfg.read(args[0] if args else os.path.join(HERE, 'world.ini'))
+    if '--peoples' in sys.argv:
+        for p in World(cfg, dry=True).peoples:
+            print(p.name, p.first, p.count, ','.join(p.classes) or '-', p.ladder[0].zone)
+        return 0
     if '--dry-run' in sys.argv:
         hours = float(sys.argv[sys.argv.index('--dry-run') + 1])
         w = World(cfg, dry=True)

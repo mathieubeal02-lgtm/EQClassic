@@ -1,6 +1,7 @@
 // Unit tests for tools/eqbot/BotMap.h (the bot's ground, walls, paths and steering) on a small map
 // written here in the zone's .map format: a floor, and a pocket of three walls open away from the goal.
 #include "../tools/eqbot/BotMap.h"
+#include "../tools/eqbot/Character.h"
 #include "../tools/eqbot/Prey.h"
 #include "../tools/eqbot/Shopping.h"
 #include "../tools/eqbot/Spells.h"
@@ -215,6 +216,36 @@ int main()
 	EXPECT(HelpersAllowed(9, 1) == 0 && HelpersAllowed(9, 2) == 0 && HelpersAllowed(9, 3) == 1 && HelpersAllowed(3, 1) == 1);
 	EXPECT(WorthInviting(9, "Botae", 1, 3, 8, "Botai", 50) && !WorthInviting(9, "Botai", 1, 3, 9, "Botae", 50) && WorthInviting(9, "Botai", 2, 3, 9, "Botae", 50));
 	EXPECT(!WorthInviting(9, "Botae", 3, 3, 9, "Botai", 50) && !WorthInviting(9, "Botae", 1, 3, 5, "Botai", 50) && !WorthInviting(9, "Botae", 1, 3, 9, "Botai", 900));
+	// the warrior leads whatever its name; the trolls, all of one class, by name as before
+	EXPECT(WorthInviting(3, "Botcz", 1, 3, 3, "Botca", 50, PullRank(1), PullRank(2)) && !WorthInviting(3, "Botca", 1, 3, 3, "Botcz", 50, PullRank(2), PullRank(1)));
+	EXPECT(WorthInviting(9, "Botae", 1, 3, 9, "Botai", 50, PullRank(10), PullRank(10)) && !WorthInviting(9, "Botai", 1, 3, 9, "Botae", 50, PullRank(10), PullRank(10)));
+	EXPECT(MonsterGuard("a_gnoll_guardsman03") && MonsterGuard("an_elite_gnoll_guard01") && !MonsterGuard("Guard_Kellot") && !MonsterGuard("a_guard"));
+	// a beginner with a weapon is not one who lost everything
+	EXPECT(Equipped(2, 1, true) && !Equipped(2, 1, false) && !Equipped(5, 6, true) && Equipped(9, 7, false));
+	EXPECT(BareCaution(1, 1, true) == 0 && BareCaution(4, 2, true) == 1 && BareCaution(8, 2, true) == 4 && BareCaution(8, 5, true) == 2 && BareCaution(8, 12, true) == 0 && BareCaution(1, 0, false) == 4);
+	// Character.h: World refuses a character whose statistics do not add up (CheckCharCreateInfo)
+	{
+		unsigned char st[7];
+		StartingStats(*FindBotRace("human"), *FindBotClass("warrior"), st);	// STR STA CHA DEX INT AGI WIS
+		EXPECT(st[0] == 110 && st[1] == 85 && st[2] == 75 && st[3] == 75 && st[4] == 75 && st[5] == 80 && st[6] == 75);
+		StartingStats(*FindBotRace("human"), *FindBotClass("wizard"), st);
+		EXPECT(st[0] == 75 && st[1] == 85 && st[4] == 115);
+		StartingStats(*FindBotRace("halfelf"), *FindBotClass("ranger"), st);
+		EXPECT(st[0] == 95 && st[1] == 80 && st[5] == 100 && st[3] == 85 && st[6] == 65);
+		EXPECT(MayBe(*FindBotRace("halfelf"), *FindBotClass("druid")) && !MayBe(*FindBotRace("halfelf"), *FindBotClass("cleric")) && !FindBotClass("shaman"));
+		int reuse;
+		EXPECT(SpecialAttack(1, 1, reuse) == 30 && SpecialAttack(7, 5, reuse) == 38 && reuse == 9000 && SpecialAttack(2, 9, reuse) == 0);
+	}
+	{
+		// the rat of the Qeynos Hills: seen at 24,419 with heading 157, walking (3); 104 s later the zone had it about 720 units away
+		float x = 24, y = 419;
+		WalkOn(x, y, 157, 3, 104);
+		EXPECT(fabsf(x + 444) < 5 && fabsf(y + 125) < 5);
+		x = y = 0;
+		WalkOn(x, y, 64, 3, 10);
+		EXPECT(fabsf(x - 69) < 0.1f && fabsf(y) < 0.1f);
+	}
+	EXPECT(ForClass("Sneed_Galliway", "warrior") && ForClass("Kragie_Rolana/cleric+paladin", "paladin") && !ForClass("Kragie_Rolana/cleric+paladin", "pal") && !ForClass("Rosdaria_Sepria/wizard", "cleric"));
 	EXPECT(AttacksFirst(-0x300) && AttacksFirst(-0x200) && !AttacksFirst(-0x100) && !AttacksFirst(-1) && !AttacksFirst(0) && !AttacksFirst(0x500));
 
 	// Spells.h: a shaman of level 8 wants what it lacks of its level, holds the best of each line, and keeps mana to heal
@@ -222,13 +253,19 @@ int main()
 		std::set<int> pages;
 		pages.insert(200);
 		EXPECT(WantsScroll(10, 8, pages, 275) && !WantsScroll(10, 4, pages, 275) && !WantsScroll(10, 8, pages, 17) && !WantsScroll(10, 8, pages, 200) && !WantsScroll(10, 8, pages, 341));
-		EXPECT(WantsSpells(10, 1, pages) && !WantsSpells(2, 8, pages) && !WantsSpells(1, 8, pages));
+		EXPECT(WantsSpells(10, 1, pages) && WantsSpells(2, 8, pages) && !WantsSpells(1, 8, pages) && !WantsSpells(7, 8, pages));
 		pages.insert(275); pages.insert(274); pages.insert(40); pages.insert(266);
 		EXPECT(!WantsSpells(10, 8, pages) && WantsSpells(10, 9, pages));
 		pages.insert(17); pages.insert(283);
 		EXPECT(BestSpell(10, 8, pages, kLineHeal)->id == 200 && BestSpell(10, 9, pages, kLineHeal)->id == 17);
 		EXPECT(BestSpell(10, 13, pages, kLineArmor)->id == 274 && BestSpell(10, 14, pages, kLineArmor)->id == 283 && !WantsScroll(10, 14, pages, 274));
 		EXPECT(SpellsToHold(10, 8, pages).size() == 5 && SpellsToHold(10, 8, pages)[0]->id == 200 && SpellsToHold(1, 8, pages).empty());
+		// a cleric buffs the warrior of its group, not another cleric; a wizard's shield is its own
+		EXPECT(BuffsOther(*FindSpell(2, 202), 1, 4) && !BuffsOther(*FindSpell(2, 202), 2, 4) && !BuffsOther(*FindSpell(12, 288), 1, 4));
+		EXPECT(BuffsOther(*FindSpell(2, 202), 3, 8) && !BuffsOther(*FindSpell(2, 202), 3, 9));	// (a paladin has it at 9)
+		std::set<int> frost;
+		frost.insert(54); frost.insert(372);
+		EXPECT(BestSpell(12, 3, frost, kLineNuke)->id == 54 && WantsScroll(12, 4, frost, 376) && !WantsScroll(12, 3, frost, 376));
 		const BotSpell *rift = FindSpell(10, 275), *light = FindSpell(10, 17);
 		EXPECT(NukeNow(*rift, light, 65, 80, false) && !NukeNow(*rift, light, 64, 80, false) && !NukeNow(*rift, light, 200, 80, true) && !NukeNow(*rift, light, 200, 10, false));
 		unsigned char scroll[292] = { 0 };
@@ -269,6 +306,13 @@ int main()
 		EXPECT(PickOffer(shop, armed, 4500, slot) == 2 && slot == 17);
 		EXPECT(PickOffer(shop, armed, 10000, slot) == 3 && slot == 17);
 		EXPECT(PickOffer(shop, armed, 1000, slot) == -1 && PickOffer(shop, bare, 100, slot) == -1);
+		// a warrior that lost its sword: it saves for another before it buys a tunic
+		EXPECT(PickOffer(shop, bare, 350, slot, true) == 0 && slot == 13);
+		EXPECT(PickOffer(shop, bare, 100, slot, true) == -1);
+		EXPECT(PickOffer(std::vector<Offer>(shop.begin() + 2, shop.end()), bare, 10000, slot, true) == -1);
+		EXPECT(PickOffer(std::vector<Offer>(shop.begin() + 2, shop.end()), bare, 10000, slot) == 1 && slot == 17);
+		EXPECT(PickOffer(shop, armed, 4500, slot, true) == 2 && slot == 17);
+		EXPECT(LivesByWeapon(1) && LivesByWeapon(9) && !LivesByWeapon(7) && !LivesByWeapon(2) && !LivesByWeapon(12));
 		EXPECT(EmptyBuySlots(bare) == 14 && EmptyBuySlots(armed) == 13);
 	}
 

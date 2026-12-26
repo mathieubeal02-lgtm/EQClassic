@@ -36,13 +36,18 @@ install_to() {
   echo "installed in $to: $to/population.sh start"
 }
 
-place() {	# once: the bots exist, stand in the first zone, are bound there and have food
-  [ -e "$LOGS/placed" ] && return 0
-  local zone; zone=$(awk '/^\[ladder\]/{f=1;next} f&&/^[a-z]/{print $1; exit}' "$INI")
-  $DB -N -e "SELECT safe_x, safe_y, safe_z FROM zone WHERE short_name = '$zone'" > "$LOGS/start.txt"
-  [ -s "$LOGS/start.txt" ] || { echo "$(date '+%F %T') no safe point for $zone"; return 1; }
-  EQBOT=$(eqbot) BOTD_BIND=1 BOTD_FIRST=$(ini first) ./setup-accounts.sh "$(ini bots)" "$zone" "$LOGS/start.txt" > "$LOGS/setup.txt" 2>&1 \
-    && date > "$LOGS/placed"
+place() {	# once for each people: its bots exist, stand in the first zone of their ladder, are bound there and have food
+  local name first count classes zone of
+  python3 world.py "$INI" --peoples > "$LOGS/peoples.txt" || return 1
+  while read -r name first count classes zone <&3; do
+    of=; [ "$name" = world ] || of=.$name	# placed, start.txt and setup.txt of the first people; placed.qeynos...
+    [ -e "$LOGS/placed$of" ] && continue
+    $DB -N -e "SELECT safe_x, safe_y, safe_z FROM zone WHERE short_name = '$zone'" > "$LOGS/start$of.txt"
+    [ -s "$LOGS/start$of.txt" ] || { echo "$(date '+%F %T') no safe point for $zone"; return 1; }
+    [ "$classes" = - ] && classes=
+    EQBOT=$(eqbot) BOTD_BIND=1 BOTD_FIRST=$first BOTD_CLASSES=$classes ./setup-accounts.sh "$count" "$zone" "$LOGS/start$of.txt" > "$LOGS/setup$of.txt" 2>&1 \
+      && date > "$LOGS/placed$of" || return 1
+  done 3< "$LOGS/peoples.txt"
 }
 
 trim() {
