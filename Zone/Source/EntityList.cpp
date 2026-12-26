@@ -1430,23 +1430,42 @@ void EntityList::AddGroup(Group* group, int GID)
 	list.Insert(group);
 }
 
+// The group that counts this client among its members here; failing that, one that has its name (a member out of the zone)
 Group* EntityList::GetGroupByClient(Client* client) 
 { 
 	LinkedListIterator<Entity*> iterator(list); 
+	Group* byName = 0;
 
 	iterator.Reset(); 
 	while(iterator.MoreElements()) 
 	{ 
 		if (iterator.GetData()->IsGroup()) 
 		{ 
-			if (iterator.GetData()->CastToGroup()->IsGroupMember(client)) {
-				return iterator.GetData()->CastToGroup();
-			}
+			Group* group = iterator.GetData()->CastToGroup();
+			if (group->HasPointerTo(client))
+				return group;
+			if (!byName && group->IsGroupMember(client))
+				byName = group;
 		} 
 		iterator.Advance(); 
 	} 
-	return 0; 
+	return byName; 
 } 
+
+// This client leaves the zone: no group may keep a pointer to it. All of them are told, not only the first that knows it:
+// a bot listed in two groups died, the second one kept its address, and that group's next kill crashed the zone.
+void EntityList::ForgetGroupMember(Client* client)
+{
+	LinkedListIterator<Entity*> iterator(list); 
+
+	iterator.Reset(); 
+	while(iterator.MoreElements()) 
+	{ 
+		if (iterator.GetData()->IsGroup()) 
+			iterator.GetData()->CastToGroup()->MemberZonedOut(client);
+		iterator.Advance(); 
+	} 
+}
 
 Group* EntityList::GetGroupByID(int32 group_id){
 	LinkedListIterator<Entity*> iterator(list); 

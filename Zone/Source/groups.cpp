@@ -36,11 +36,9 @@ Group::Group(int GID){	// existing group from DB.
 	bool ret;
 	ret = this->LoadFromDB(GID);
 	entity_list.AddGroup(this);
-	if (!ret) {
-		entity_list.RemoveEntity(this->GetID()); // Now remove it from memory
-		return;
-	}
 	SetGroupID(GID);
+	if (!ret)
+		this->CloseHere();	// the entity list deletes it at its next pass (deleted here, our caller went on with it)
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -74,7 +72,8 @@ bool Group::AddMember(Client* member, InsertPosition pos){
 //////////////////////////////////////////////////////////////////////
 
 bool Group::AddMember(Client* member, InsertPosition pos, bool newleader){
-	if (this->GetMembersInGroup() > MAX_GROUP_MEMBERS && !newleader){
+	// (a seventh name was let in, and written past the end of the profile's six)
+	if (this->GetMembersInGroup() >= MAX_GROUP_MEMBERS && !newleader){
 		cout << "Group full" << endl;
 		return false;
 	}
@@ -476,6 +475,9 @@ void Group::DisbandGroup(bool newleader) {
 			ServerGroupRefresh_Struct* sgr = (ServerGroupRefresh_Struct*) pack->pBuffer;			
 			strncpy(sgr->member, it->Name, MAX_NAME_SIZE);
 			sgr->action = GROUP_QUIT;
+			// without the group's number, the other zones kept it, with its members. A new leader (6 and 7 of
+			// ChangeLeader) is no end of the group: nothing to close there
+			sgr->gid = newleader ? 0 : this->GetGroupID();
 			worldserver.SendPacket(pack);
 			safe_delete(pack);//delete pack;
 		}
@@ -488,6 +490,19 @@ void Group::DisbandGroup(bool newleader) {
 		this->pvMembers.clear();
 		this->disbanded = true;
 	}
+}
+
+//////////////////////////////////////////////////////////////////////
+// The group is over, or nobody of it is left in this zone: its members here have none. Tells nobody.
+//////////////////////////////////////////////////////////////////////
+void Group::CloseHere() {
+	vector<TMember>::iterator it;
+	for (it = this->pvMembers.begin(); it < this->pvMembers.end(); it++) {
+		if (it->Ptr)
+			memset(it->Ptr->GetPlayerProfilePtr()->GroupMembers, 0, sizeof(it->Ptr->GetPlayerProfilePtr()->GroupMembers));
+	}
+	this->pvMembers.clear();
+	this->disbanded = true;	// deleted by EntityList::Process
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -752,6 +767,16 @@ bool Group::IsGroupMember(Client* client) {
 
 //////////////////////////////////////////////////////////////////////
 
+bool Group::HasPointerTo(Client* client) {
+	vector<TMember>::iterator it;
+	for (it = this->pvMembers.begin(); it < this->pvMembers.end(); it++) {
+		if (it->Ptr && it->Ptr == client) return true;
+	}
+	return false;
+}
+
+//////////////////////////////////////////////////////////////////////
+
 bool Group::IsGroupMember(char* member) {
 	vector<TMember>::iterator it;
 	for (it = this->pvMembers.begin(); it < this->pvMembers.end(); it++) {
@@ -789,9 +814,10 @@ void Group::MemberZonedOut(Client* zoner){
 	}
 
 	// Delete group entity for this zone if no one is left (at EntityList::Process's next pass: a
-	// zoning member may be being removed by it right now)
-	if ( this->GetMembersInGroup() == 0 )
-		this->disbanded = true;
+	// zoning member may be being removed by it right now). Whoever comes back reads it from the database:
+	// kept here, it missed all that happened to the group elsewhere, and its number may be another group's by then
+	if ( this->GetMembersInZone() == 0 )
+		this->CloseHere();
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -808,6 +834,8 @@ void Group::MemberZonedIn(Client* zoner){
 //////////////////////////////////////////////////////////////////////
 
 bool Group::AddMember(char* name) {
+	if (this->GetMembersInGroup() >= MAX_GROUP_MEMBERS)
+		return false;
 	this->pvMembers.push_back(TMember(name));
 	return true;
 }
@@ -816,6 +844,11 @@ bool Group::AddMember(char* name) {
 
 bool Group::LoadFromDB(int GID) {
 	cout << "Loading group from DB, ID: " << GID << endl;
+	vector<TMember>::iterator it;
+	for (it = this->pvMembers.begin(); it < this->pvMembers.end(); it++) {	// (one of them may have left)
+		if (it->Ptr)
+			memset(it->Ptr->GetPlayerProfilePtr()->GroupMembers, 0, sizeof(it->Ptr->GetPlayerProfilePtr()->GroupMembers));
+	}
 	this->pvMembers.clear();
 	char errbuf[MYSQL_ERRMSG_SIZE];
 	char* query = 0;
@@ -841,7 +874,6 @@ bool Group::LoadFromDB(int GID) {
 	// Kibanu: Update pointers, if no one in the group is in the zone, let's just delete the group
 	Client* client;
 	bool memberinzone = false;
-	vector<TMember>::iterator it;
 	for (it = this->pvMembers.begin(); it < this->pvMembers.end(); it++) {
 		client = entity_list.GetClientByName(it->Name);
 		if (client != 0)
@@ -850,10 +882,8 @@ bool Group::LoadFromDB(int GID) {
 			it->Ptr = client;
 		}
 	}
-	if (memberinzone)
-		return true;
-	else
-		return false;
+	this->RefreshPlayerProfiles();
+	return memberinzone;
 }
 
 //////////////////////////////////////////////////////////////////////

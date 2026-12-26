@@ -267,12 +267,11 @@ Client::~Client()
 	// No group may keep a pointer to this client once it is gone: a member that died (it is then
 	// "zoning" to its bind point) and dropped stayed in its group as this object, and the next group
 	// kill gave experience to freed memory (Group::SplitExp -> AddEXP: the zone crashed).
-	if (Group* g = entity_list.GetGroupByClient(this)) {
-		if(!isZoning && !isZoningZP && this->IsGrouped())
+	if(!isZoning && !isZoningZP && this->IsGrouped()) {
+		if (Group* g = entity_list.GetGroupByClient(this))
 			g->DelMember(this->GetName(), false, true);
-		else
-			g->MemberZonedOut(this);	// still a member, out of this zone
 	}
+	entity_list.ForgetGroupMember(this);	// (when zoning: still a member, out of this zone)
 
 	if(IsDueling() && GetDuelTarget() != 0)
 	{
@@ -2768,23 +2767,30 @@ void Client::ProcessOP_GroupFollow(APPLAYER* pApp){
 		Client* leader = entity_list.GetClientByName(gf->leader);
 		if (!leader || leader == this)	// a made-up or departed leader would crash the zone
 			return;
-		//cout << "Checking Leader is grouped, if not, make a group" << endl;
-		if (!leader->IsGrouped()){
-			cout << "Leader not grouped, making one" << endl;
-			Group* ng = new Group(leader);
-			entity_list.AddGroup(ng);
-			Database::Instance()->SetGroupID(leader->GetName(), ng->GetGroupID(), 1);
+		// Nobody is in two groups: we leave ours first, its members are told. It kept us, could not even kick us out
+		// ("not in his group, hacker?"), and shared its kills with us.
+		for (int i = 0; i < 8; i++) {
+			Group* ours = entity_list.GetGroupByClient(this);
+			if (!ours)
+				break;
+			ours->DelMember(this->GetName(), false, ours->IsLeader(this->GetName()));
 		}
-		//cout << "Populating myGroup" << endl;
-		Group* myGroup = entity_list.GetGroupByClient(leader);
+		memset(pp.GroupMembers, 0, sizeof(pp.GroupMembers));
+		//cout << "Checking Leader is grouped, if not, make a group" << endl;
+		Group* myGroup = leader->IsGrouped() ? entity_list.GetGroupByClient(leader) : 0;
+		if (!myGroup){
+			cout << "Leader not grouped, making one" << endl;
+			myGroup = new Group(leader);
+			Database::Instance()->SetGroupID(leader->GetName(), myGroup->GetGroupID(), 1);
+		}
 
-		if(myGroup != 0){
-			//cout << "Group DEBUG: Adding group member (" << this->GetName() << ") to " << leader->GetName() << "'s group (ID: " << myGroup->GetID() << ")." << endl;			
-			myGroup->AddMember(this);
+		//cout << "Group DEBUG: Adding group member (" << this->GetName() << ") to " << leader->GetName() << "'s group (ID: " << myGroup->GetID() << ")." << endl;			
+		if(myGroup->AddMember(this)){
 			Database::Instance()->SetGroupID(this->GetName(), myGroup->GetGroupID());
 		}else{
-			cout << "No group found." << endl;
-			CAST_CLIENT_DEBUG_PTR(this)->Log(CP_UPDATES, "Client::ProcessOP_GroupFollow(): Error, group not found");
+			Message(BLACK, "That group is full.");
+			this->SetGroupInvitePending(false);
+			return;
 		}
 		leader->QueuePacket(pApp);
 	}
@@ -2850,7 +2856,7 @@ void Client::ProcessOP_GroupDeclineInvite(APPLAYER* pApp){
 		cout << "GroupDeclineInvite packet is wrong size. Expected: " << sizeof(GroupInviteDecline_Struct)
 			<< " but received: " << pApp->size << " ." << endl;
 	}
-	Database::Instance()->SetGroupID(GetName(), 0);
+	// (whoever declines keeps the group it is in, if any: the client declines by itself for a player already grouped)
 }
 
 void Client::ProcessChangeLeader(char* member) {
@@ -2892,10 +2898,8 @@ void Client::RefreshGroup(int32 gid, int8 action) { //Kibanu
 	if (!g)
 		return; // Not in a group
 
-	if ( action == GROUP_QUIT )
-		entity_list.RemoveEntity(g->GetID());
-	else
-		g->LoadFromDB(gid);
+	if ( action == GROUP_QUIT || !g->LoadFromDB(gid) )
+		g->CloseHere();
 }
 
 //======================= End Group Processes =================================================//

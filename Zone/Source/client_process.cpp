@@ -1128,12 +1128,7 @@ void Client::ProcessOP_ZoneChange(APPLAYER* pApp)
 	APPLAYER* outapp;
 	if(tarzone[0] != 0 && this->admin >= minstatus && this->GetLevel() >= minlevel)
 	{
-		if(this->IsGrouped())
-		{
-			Group* g = entity_list.GetGroupByClient(this);
-			if(g)
-				g->MemberZonedOut(this);
-		}
+		entity_list.ForgetGroupMember(this);
 		//cout << "Zone target:" << tarzone << " x:" << tarx << " y:" << tary << " z:" << tarz << endl;
 
 		outapp = new APPLAYER(OP_CancelTrade, 0);
@@ -6191,7 +6186,7 @@ void Client::Process_ClientConnection2(APPLAYER *app)
 		if(!g) {	//nobody from our group is here... start a new group
 			g = new Group(GID);
 		}
-		if (g)
+		if (g && !g->IsDisbanded())
 			g->MemberZonedIn(this);
 		else
 			Database::Instance()->SetGroupID(this->GetName(), 0);
