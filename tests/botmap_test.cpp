@@ -243,6 +243,8 @@ int main()
 	// the warrior leads whatever its name; the trolls, all of one class, by name as before
 	EXPECT(WorthInviting(3, "Botcz", 1, 3, 3, "Botca", 50, PullRank(1), PullRank(2)) && !WorthInviting(3, "Botca", 1, 3, 3, "Botcz", 50, PullRank(2), PullRank(1)));
 	EXPECT(WorthInviting(9, "Botae", 1, 3, 9, "Botai", 50, PullRank(10), PullRank(10)) && !WorthInviting(9, "Botai", 1, 3, 9, "Botae", 50, PullRank(10), PullRank(10)));
+	// two pairs that hunt where groups of four do: one of the two leaders joins the other, never both
+	EXPECT(PairJoins(2, 4, "Botcc", "Botbz") && !PairJoins(2, 4, "Botbz", "Botcc") && !PairJoins(3, 4, "Botcc", "Botbz") && !PairJoins(2, 3, "Botcc", "Botbz"));
 	EXPECT(MonsterGuard("a_gnoll_guardsman03") && MonsterGuard("an_elite_gnoll_guard01") && !MonsterGuard("Guard_Kellot") && !MonsterGuard("a_guard"));
 	// a beginner with a weapon is not one who lost everything
 	EXPECT(Equipped(2, 1, true) && !Equipped(2, 1, false) && !Equipped(5, 6, true) && Equipped(9, 7, false));

@@ -779,8 +779,9 @@ namespace
 		memcpy(&si.size, sp, 4);	// Spawn_Struct: float size at 0 (0: the race's)
 		si.y = (short)(sp[51] | (sp[52] << 8));
 		si.x = (short)(sp[53] | (sp[54] << 8));
-		// z on the wire: NPCs x10, players x1000 (Mob::FillSpawnStruct); kept in real units here
-		si.z = (short)(sp[55] | (sp[56] << 8)) / (si.npc == 1 ? 10.0f : 1000.0f);
+		// z on the wire: x10 for everyone (Mob::FillSpawnStruct, and Client's own after it); kept in real units here. (Read
+		// as x1000 for all but NPCs, a corpse in the depths of Blackburrow was on the ground floor, and out of reach there)
+		si.z = (short)(sp[55] | (sp[56] << 8)) / 10.0f;
 		return si;
 	}
 
@@ -1612,11 +1613,14 @@ namespace
 		const int weapon = getenv("EQBOT_WEAPON") ? atoi(getenv("EQBOT_WEAPON")) : 11924;	// a slashing one any class wields
 		auto nothing = [](const std::vector<Packet*>&) { return false; };
 		std::vector<Packet*> got;
+		float diedZ = 0;
 		{
 			EqSession z;
 			ZoneState st;
 			if (!EnterZone(host, user, pass, charname, z, st))
 				return 1;
+			std::vector<unsigned char> pp = DecodeProfile(st.profile);
+			if (pp.size() >= 2420) memcpy(&diedZ, &pp[2416], 4);
 			Say(z, charname, "#clearcursor");
 			DeleteAll(got = Collect(z, 1500, nothing));
 			Say(z, charname, "#si " + std::to_string(weapon));
@@ -1664,11 +1668,13 @@ namespace
 		g_spawns = &spawns;
 		// every corpse of ours: the last one holds the weapon
 		int inHand = 0, onCorpses = 0;
+		float corpseZ = -9999;
 		for (size_t i = 0; i < spawns.size(); i++)
 		{
 			if (spawns[i].name.compare(0, charname.size() + 2, charname + "'s") != 0)
 				continue;
 			uint32_t corpse = spawns[i].id;
+			if (fabsf(spawns[i].z - diedZ) < fabsf(corpseZ - diedZ)) corpseZ = spawns[i].z;
 			z.Send(0x4e20, &corpse, sizeof(corpse));	// OP_LootRequest
 			got = Collect(z, 3000, nothing);
 			for (size_t k = 0; k < got.size(); k++)
@@ -1695,6 +1701,8 @@ namespace
 		char b[160];
 		snprintf(b, sizeof(b), "%d things on our corpses, item %d in the hand (want %d)", onCorpses, inHand, weapon);
 		Step(inHand == weapon, "weapon taken back", b);
+		snprintf(b, sizeof(b), "at %.1f, we died at %.1f", corpseZ, diedZ);
+		Step(fabsf(corpseZ - diedZ) < 1, "the height of our corpse", b);	// (a bot looks for it on that floor)
 		// something to hit, next to us
 		Say(z, charname, "#invul 1");
 		Say(z, charname, "#spawn Wieldtest 1 1 0 3000 - 1");	// name race level material hp gender class
@@ -2816,6 +2824,7 @@ namespace
 		bool atParty = false;
 		bool member = bornMember;
 		long leaderLostAt = 0;
+		long mergedAt = -100000;	// when we left our pair for a larger group
 		std::map<std::string, int> healedLast;	// who we healed in this fight, and their health then
 		std::map<std::string, long> strayAt;	// leader: since when a member is out of sight
 		bool grouped = false, following = true, leaderNext = false;	// (the next member the zone names is the leader)
@@ -2930,6 +2939,7 @@ namespace
 		enum State { Seek, Consider, Approach, Fight, Loot, Rest, Flee, Dead, Recover } state = Seek;
 		const char* names[] = { "Seek", "Consider", "Approach", "Fight", "Loot", "Rest", "Flee", "Dead", "Recover" };
 		float fleeX = 0, fleeY = 0;
+		int fleeTo = 0;	// the player we run to, 0: just away
 		long recoverSentAt = 0;
 		std::vector<std::pair<float, float> >& zoneLines = hs.zoneLines;
 		auto nearZoneLine = [&](float x, float y) {
@@ -3111,6 +3121,19 @@ namespace
 					n++;
 				}
 			return n;
+		};
+		// the closest bot that can deal with that mob, some way from us (a floor apart is a long way round); 0: nobody
+		auto helperFor = [&](int id) {
+			int who = 0;
+			float least = 800;
+			for (std::map<int, Mobile>::iterator it = players.begin(); it != players.end(); ++it)
+			{
+				const Mobile& p = it->second;
+				float d = sqrtf((p.x - meX) * (p.x - meX) + (p.y - meY) * (p.y - meY)) + (fabsf(p.z - meZ) < 20 ? 0 : 4 * fabsf(p.z - meZ));
+				if (it->first != st.myId && p.alive && p.hp >= 50 && IsBotName(p.name) && p.level >= mobs[id].level - 1 && d > 30 && d < least)
+					{ least = d; who = it->first; }
+			}
+			return who;
 		};
 		// a bot close to that mob, in health, that would come and help against it
 		auto matesNear = [&](int id) {
@@ -3302,7 +3325,15 @@ namespace
 					}
 					if (nearZoneLine(fleeX, fleeY)) { fleeX = campX; fleeY = campY; }
 					attack(false);
+					fleeTo = 0;
 					setState(Flee, "attacked by a named");
+				}
+				// back from a death without its equipment: to the others, who finish what follows it. (A level 7 gnoll at the
+				// entrance of Blackburrow killed two of level 8 seven times in ten minutes, bare hands, their group 150 units away)
+				else if (joins && !Equipped(myLevel, worn.size(), worn.count(13) > 0) && (fleeTo = helperFor(from)) != 0 && fledFrom.insert(from).second)
+				{
+					attack(false);
+					setState(Flee, "to the others, without equipment");
 				}
 				else
 					setState(Approach, "attacked");
@@ -3522,8 +3553,15 @@ namespace
 						bool wanted = !joins || !IsBotName(inviter) || (party > 1 && !hs.wantTown);
 						if (invited == charname && !wanted)
 							;	// a bot of a camp for groups on its way through ours, or we are about to go to town
-						else if (invited == charname && (joins ? members.empty() : invitees.empty()) && (!grouped || inviter == leaderName))
+						else if (invited == charname && (((joins ? members.empty() : invitees.empty()) && (!grouped || inviter == leaderName)) ||
+						         (joins && grouped && leaderName == charname && state != Fight && IsBotName(inviter) && PairJoins((int)members.size() + 1, party, charname, inviter))))
 						{
+							if (!members.empty())	// (the zone takes us out of our pair first)
+							{
+								BotLog(charname, st.zone, "action=Merge with=%s left=%s", inviter.c_str(), members.begin()->c_str());
+								mergedAt = NowMs();
+								members.clear(); medding.clear(); strayAt.clear();
+							}
 							unsigned char gf[60];	// GroupFollow: leader[30], invited[30]
 							memset(gf, 0, sizeof(gf));
 							strncpy((char*)gf, inviter.c_str(), 29);
@@ -3581,9 +3619,12 @@ namespace
 					else if (p->opcode == (int16)0x9721)	// GroupDelete: the leader disbanded
 					{
 						BotLog(charname, st.zone, "action=GroupDisbanded");
-						grouped = false;
 						members.clear();
-						leaderName.clear();
+						if (NowMs() - mergedAt > 5000)	// (else the pair we left: the group we joined comes right after)
+						{
+							grouped = false;
+							leaderName.clear();
+						}
 					}
 					else if (p->opcode == kChannelMessage && p->size > 70 && b[66] != 2)	// tell, say, ooc, shout...
 					{
@@ -4493,6 +4534,7 @@ namespace
 					attack(false);
 					if (!helped)
 						lostTo(target);
+					fleeTo = 0;
 					setState(Flee, helped ? "the others have it" : "losing");
 					break;
 				}
@@ -4631,14 +4673,19 @@ namespace
 				break;
 			}
 			case Flee:
-				// straight away from what beats us, then rest; one try per fight
-				if (walkTo(fleeX, fleeY, meZ, step * 1.5f, 5) || noWay || now - stateSince > 20000)
+			{
+				// straight away from what beats us, or to who can help, then rest; one try per fight
+				bool to = fleeTo && players.count(fleeTo);
+				if (to) { fleeX = players[fleeTo].x; fleeY = players[fleeTo].y; }
+				bool there = walkTo(fleeX, fleeY, to ? players[fleeTo].z : meZ, step * 1.5f, 5);
+				if (there || noWay || now - stateSince > 20000)
 				{
 					if (!underAttack)
 						beatenBy.clear();	// (running works: it may again)
-					setState(underAttack ? Seek : Rest, underAttack ? "could not get away" : "got away");
+					setState(underAttack ? Seek : Rest, to && there ? "with the others" : underAttack ? "could not get away" : "got away");
 				}
 				break;
+			}
 			case Recover:
 			{
 				Mobile& c = myCorpses[target];
