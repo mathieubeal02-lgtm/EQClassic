@@ -12,7 +12,7 @@ town (milestone 5).
 world.ini (see world.ini.example):
     [world]   bots, first, host, password, eqbot, logs, session_minutes = MIN-MAX, tick_seconds,
               curve = 24 numbers, the share of the bots online at each hour (local time)
-    [ladder]  <zone> = <min level>-<max level> <town zone or -> <merchant to try first or -> [camp x,y,z[,radius] or -] [size of its groups]
+    [ladder]  <zone> = <min level>-<max level> <town zone, or the zones up to it when it is not next door, or -> <merchant to try first or -> [camp x,y,z[,radius] or -] [size of its groups]
               (a second camp in the same zone: <zone>.<any name> = ...)
               in the order the bots climb it; they start in the first zone
     [people.<name>]  another people, elsewhere: bots, first, classes (what setup-accounts.sh makes of them), and its own
