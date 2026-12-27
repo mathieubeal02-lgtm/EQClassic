@@ -163,6 +163,13 @@ inline bool WorthInviting(int myLevel, const std::string& me, int size, int want
 	return size < wanted && distance < 800 && level >= myLevel - 3 && level <= myLevel + 3 && (size > 1 || myRank < rank || (myRank == rank && me < name));
 }
 
+// The leader of a pair is asked by another leader: where groups of four or more hunt, it joins them (its mate is asked next).
+// Two pairs went on asking each other in vain for hours. The first by name stays, or both would leave.
+inline bool PairJoins(int size, int wanted, const std::string& me, const std::string& inviter)
+{
+	return size == 2 && wanted >= 4 && inviter < me;
+}
+
 // The highest level a bot takes on alone. From level 6, two below: at level 8 it lost both its fights with level 8 giant
 // moccasins and most of those with level 7 kobolds; at level 9 it wins against the kobolds. One below with a spell that hits.
 inline int SoloMax(int myLevel, bool nukes = false)

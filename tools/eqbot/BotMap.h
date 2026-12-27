@@ -190,6 +190,22 @@ public:
 		return true;
 	}
 
+	// The feet's heights along such a walk, at its start and at each of its steps (the last one again where it stops).
+	std::vector<float> Heights(float ax, float ay, float az, float bx, float by, float stepUp, float eye) const
+	{
+		float dx = bx - ax, dy = by - ay, len = sqrtf(dx * dx + dy * dy);
+		int n = (int)(len / kGrid) + 1;
+		std::vector<float> h(1, az);
+		float x = ax, y = ay;
+		for (int i = 1; i <= n; i++)
+		{
+			float nx = ax + dx * i / n, ny = ay + dy * i / n, g = StepTo(x, y, h.back(), nx, ny, stepUp, eye);
+			h.push_back(g == kNoGround ? h.back() : g);
+			x = nx; y = ny;
+		}
+		return h;
+	}
+
 	// A way round what stands between a and b (A* from a's feet, on a grid of `grid` units laid on the zone,
 	// not on a: laid on a, a narrow door was found or not depending on where a stood): the points to go
 	// through, b last, with straight runs merged. bz: the goal's feet (what lies right above or under it is
@@ -254,8 +270,8 @@ public:
 		for (int k = found; k >= 0; k = nodes[k].parent)
 			chain.push_back(k);
 		std::reverse(chain.begin(), chain.end());
-		// from each point, the farthest one further on that a straight walk reaches, on the same floor
-		// (else the next cell)
+		// from each point, the farthest one further on that a straight walk reaches, on the very surface the search
+		// was on (else the next cell): a few units lower, on a ledge under it, what follows is out of reach
 		float x = ax, y = ay, z = az;
 		for (size_t at = 0; at + 1 < chain.size(); )
 		{
@@ -265,7 +281,7 @@ public:
 			{
 				const Node& to = nodes[chain[k]];
 				float pz;
-				if (Walkable(x, y, z, to.x, to.y, stepUp, eye, pz) && fabsf(pz - to.z) < kFloor) { next = k; nz = pz; break; }
+				if (Walkable(x, y, z, to.x, to.y, stepUp, eye, pz) && fabsf(pz - to.z) < 1) { next = k; nz = to.z; break; }
 			}
 			at = next;
 			x = nodes[chain[at]].x; y = nodes[chain[at]].y; z = nz;
@@ -410,7 +426,10 @@ public:
 				int sd = t ? -first : first;
 				float a = base + sd * kTurn[k] * 3.14159265f / 180;
 				float nx = x + cosf(a) * s, ny = y + sinf(a) * s;
-				float g = map.StepTo(x, y, feet, nx, ny, kStepUp, kEye);
+				// in a dungeon, on a path: the height the search found there. Asking the map again at each step, longer than
+				// the search's, led under a steep ramp or off the edge of a ledge, a floor too low: a group of four
+				// ended in a pocket under a ramp of Blackburrow, with no way out
+				float g = k == 0 && solid && !leg && OnLeg(x, y) ? PathHeight(map, nx, ny) : map.StepTo(x, y, feet, nx, ny, kStepUp, kEye);
 				if (g == BotMap::kNoGround && k == 0 && OnLeg(x, y) && (solid || !map.InLine(nx, ny)))
 				{
 					// on a leg the search walked all along, from other spots than ours: over rubble under a low
@@ -459,6 +478,7 @@ public:
 
 private:
 	std::vector<std::pair<float, float> > path;
+	std::vector<std::vector<float> > heights;	// of each leg of the path, from its start on (solid)
 	float legX = 0, legY = 0;	// where the leg to path[at] starts
 	float forX = 0, forY = 0;	// the goal the path is for
 	bool leg = false;	// it leads only some of the way there
@@ -473,6 +493,21 @@ private:
 			return false;
 		float along = ((x - legX) * dx + (y - legY) * dy) / len, off = fabsf((x - legX) * dy - (y - legY) * dx) / len;
 		return off < 1.0f && along > -1 && along < len + 1;
+	}
+
+	// The feet at a place of the path's current leg: the surface close to where the search walked there.
+	float PathHeight(const BotMap& map, float x, float y) const
+	{
+		if (at >= heights.size() || heights[at].size() < 2)
+			return BotMap::kNoGround;
+		const std::vector<float>& h = heights[at];
+		float len = BotMap::Dist(legX, legY, path[at].first, path[at].second);
+		float f = len < 0.01f ? 1 : std::min(1.0f, BotMap::Dist(legX, legY, x, y) / len);
+		f *= h.size() - 1;
+		size_t i = std::min((size_t)f, h.size() - 2);
+		float z = h[i] + (h[i + 1] - h[i]) * (f - i);
+		float g = map.Ground(x, y, std::max(h[i], h[i + 1]) + 1);
+		return g == BotMap::kNoGround || g < std::min(h[i], h[i + 1]) - 1 ? z : g;
 	}
 
 	int side; long sideUntil;
@@ -501,20 +536,20 @@ private:
 				float a = atan2f(ty - y, tx - x) + kAside[k] * 3.14159265f / 180;
 				path = map.Path(x, y, feet, x + cosf(a) * kLeg, y + sinf(a) * kLeg, BotMap::kNoGround, kStepUp, kEye, 12000, BotMap::kGrid);
 			}
-			return Found(x, y, tx, ty, now, c0, r, true);
+			return Found(map, x, y, feet, tx, ty, now, c0, r, true);
 		}
 		if (d > 3000)
 			return false;
 		// A* heads for the goal: across open ground a far one costs little more, a maze much more
 		path = map.Covered() ? map.Path(x, y, feet, tx, ty, goalFeet, kStepUp, kEye, 30000, BotMap::kFineGrid)
 			: map.Path(x, y, feet, tx, ty, goalFeet, kStepUp, kEye, d > 600 ? 25000 : 8000, BotMap::kGrid);
-		return Found(x, y, tx, ty, now, c0, r);
+		return Found(map, x, y, feet, tx, ty, now, c0, r);
 	}
 
 	static const int kFar = 1500, kLeg = 600;
 
 	// A search is over: its path is ours, or that place is left alone for a while.
-	bool Found(float x, float y, float tx, float ty, long now, clock_t c0, Step& r, bool partly = false)
+	bool Found(const BotMap& map, float x, float y, float feet, float tx, float ty, long now, clock_t c0, Step& r, bool partly = false)
 	{
 		at = 0;
 		forX = tx; forY = ty;
@@ -530,6 +565,16 @@ private:
 				searchAfter = now + 20000;
 			failX = tx; failY = ty;
 			straightUntil = now + 20000;
+		}
+		heights.clear();
+		if (solid)
+		{
+			float px = x, py = y, h = feet;
+			for (size_t i = 0; i < path.size(); i++)
+			{
+				heights.push_back(map.Heights(px, py, h, path[i].first, path[i].second, kStepUp, kEye));
+				h = heights.back().back(); px = path[i].first; py = path[i].second;
+			}
 		}
 		return !path.empty();
 	}

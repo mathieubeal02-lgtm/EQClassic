@@ -146,6 +146,30 @@ int main()
 		through += solid.Walk(dungeon, x, y, feet, 50, 0, 7.5f, steps * 250L, 0).through;
 	EXPECT(BotMap::Dist(x, y, 50, 0) <= 1 && through == 0);
 
+	// up a ramp of 6 for 4, with the lower floor going on under it: onto it by long steps too, not under it
+	faces.clear();
+	Tri(-200, -200, 0, 200, -200, 0, 200, 200, 0);
+	Tri(-200, -200, 0, 200, 200, 0, -200, 200, 0);
+	Tri(0, -200, 0, 20, -200, 30, 20, 200, 30);
+	Tri(0, -200, 0, 20, 200, 30, 0, 200, 0);
+	Tri(20, -200, 30, 200, -200, 30, 200, 200, 30);
+	Tri(20, -200, 30, 200, 200, 30, 20, 200, 30);
+	Tri(-200, -200, 60, 200, -200, 60, 200, 200, 60);
+	Tri(-200, -200, 60, 200, 200, 60, -200, 200, 60);
+	BotMap ramp;
+	EXPECT(WriteMap(file) && ramp.Load(file));
+	remove(file);
+	EXPECT(ramp.Covered());
+	for (float s = 3; s < 16; s += 2)
+	{
+		BotWalker up;
+		up.solid = true;
+		x = -50; y = 0; feet = 0;
+		for (steps = 0; steps < 100 && BotMap::Dist(x, y, 60, 0) > 1; steps++)
+			up.Walk(ramp, x, y, feet, 60, 0, s, steps * 250L, 30);
+		EXPECT(BotMap::Dist(x, y, 60, 0) <= 1 && feet == 30);
+	}
+
 	// a zone line on the way: round it, never in it; and out of it for who stands inside
 	map.lines.push_back(BotMap::Line{ 70, 0, 12 });
 	EXPECT(!map.Walkable(30, 0, 0, 110, 0, BotWalker::kStepUp, BotWalker::kEye, z));
@@ -219,6 +243,8 @@ int main()
 	// the warrior leads whatever its name; the trolls, all of one class, by name as before
 	EXPECT(WorthInviting(3, "Botcz", 1, 3, 3, "Botca", 50, PullRank(1), PullRank(2)) && !WorthInviting(3, "Botca", 1, 3, 3, "Botcz", 50, PullRank(2), PullRank(1)));
 	EXPECT(WorthInviting(9, "Botae", 1, 3, 9, "Botai", 50, PullRank(10), PullRank(10)) && !WorthInviting(9, "Botai", 1, 3, 9, "Botae", 50, PullRank(10), PullRank(10)));
+	// two pairs that hunt where groups of four do: one of the two leaders joins the other, never both
+	EXPECT(PairJoins(2, 4, "Botcc", "Botbz") && !PairJoins(2, 4, "Botbz", "Botcc") && !PairJoins(3, 4, "Botcc", "Botbz") && !PairJoins(2, 3, "Botcc", "Botbz"));
 	EXPECT(MonsterGuard("a_gnoll_guardsman03") && MonsterGuard("an_elite_gnoll_guard01") && !MonsterGuard("Guard_Kellot") && !MonsterGuard("a_guard"));
 	// a beginner with a weapon is not one who lost everything
 	EXPECT(Equipped(2, 1, true) && !Equipped(2, 1, false) && !Equipped(5, 6, true) && Equipped(9, 7, false));
