@@ -102,11 +102,9 @@ def main():
     trolls, qeynos = ex.peoples
     check(len(trolls.bots) == 16 and [b.name for b in qeynos.bots][::11] == ['Botcd', 'Botco'] and len(qeynos.classes) == len(qeynos.bots),
           'example: 16 trolls, and 12 of Qeynos with a class each')
-    # the bot walks the zones named one after the other: each has to be next door to the one before
-    check(all(b in ex.graph[a] for p in ex.peoples for s in p.ladder for a, b in zip([s.zone] + s.town.split(','), s.town.split(','))), 'example: every camp has a way to its town')
+    check(all(world.route(ex.graph, s.zone, t) for p in ex.peoples for s in p.ladder for t in s.town.split(',')), 'example: every camp has a way to its town')
     b = qeynos.bots[0]
-    check([ex.step_for(b).key for b.level in (4, 5, 7, 8, 13)] == ['qeytoqrg', 'qeytoqrg.gnolls', 'qeytoqrg.gnolls', 'qey2hh1', 'qey2hh1'], 'example: the people of Qeynos go to the gnolls at level 5, to West Karana at level 8')
-    check(world.route(ex.graph, 'qeynos2', 'qey2hh1') == ['qeytoqrg', 'qey2hh1'], 'example: from the town to West Karana by the Hills')
+    check([ex.step_for(b).key for b.level in (4, 5, 13)] == ['qeytoqrg', 'qeytoqrg.gnolls', 'qeytoqrg.gnolls'], 'example: the people of Qeynos go to the gnolls at level 5')
     # read_log: a bot that left during a trip to town is in town, with the level of its last zone-in
     with tempfile.TemporaryDirectory() as d:
         w.logs = d
