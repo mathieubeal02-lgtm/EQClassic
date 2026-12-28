@@ -62,6 +62,13 @@ namespace Combat
 
 	bool IsMeleeClass(int playerClass);
 
+	// ---- effects of weapons ----------------------------------------------------------------------
+	// Probability (0..1) that the spell of a weapon, or of a buff that adds one, goes off on a swing. What counts is the time:
+	// 0.25 times a minute without dexterity, 2 at 255 and above, whatever the speed of the weapon (delay: between two
+	// swings, in ms, haste included). Off hand: half of it in all; since it only swings dualWieldChance percent of the
+	// time, each of its swings has more. 0 for the main hand.
+	double ProcChance(int dex, int delay, int dualWieldChance);
+
 	// ---- reach ---------------------------------------------------------------------------------
 	// The client decides a swing is in range from both models' bounding radii (Harakiri's rev. 872;
 	// TAKP's CalcBoundingRadius / CombatRange): the server must agree, or a player hits the air (a

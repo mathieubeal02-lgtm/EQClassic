@@ -511,6 +511,8 @@ protected:
 	int32	GetWeaponDamage(int8 Skill, const Item_Struct* Weapon, Mob* Target);
 	void	TryWeaponProc(const Item_Struct* weapon_g, Mob *on, int hand);
 	void	TryBonusProc(Spell* spell, Mob *on);
+	bool	RollProc(Mob* on, int hand);
+	void	FinishProc(Spell* spell, Mob* on);
 	void	DoAttackAnim(Item_Struct* AttackerWeapon, int8& SkillInUse, int8& AttackSkill, int Hand);
 	void	CalcSpellBonuses(StatsStruct* newbon);
 

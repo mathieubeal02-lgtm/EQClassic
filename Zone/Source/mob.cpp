@@ -357,80 +357,59 @@ void Mob::CreateDespawnPacket(APPLAYER* app)
 //o--------------------------------------------------------------
 void Mob::TryWeaponProc(const Item_Struct* weapon_g, Mob *on, int hand)
 {
-	bool debugFlag = true;
-
 	//Yeahlight: Weapon is null, proc effect is outside the bounds of the spell records, item is a clicky or the target is dead; abort
-	if(!(weapon_g && (weapon_g->common.spell_effect_id < SPDAT_RECORDS + NUMBER_OF_CUSTOM_SPELLS) && (weapon_g->common.effecttype == 0) && on && on->IsAlive()))
+	if(!(weapon_g && (weapon_g->common.spell_effect_id < SPDAT_RECORDS + NUMBER_OF_CUSTOM_SPELLS) && (weapon_g->common.effecttype == ET_CombatProc) && on && on->IsAlive()))
 		return;
 
-	float procChance = 0.00;
-	float hitsPerRound = 0.00;
-	float dexBonus = 0.00;
-	sint16 weaponDelay = 0;
+	Spell* spell = spells_handler.GetSpellPtr(weapon_g->common.spell_effect_id);
+	if(!spell || !spell->IsValidSpell())
+		return;
 
-	//Yeahlight: Evaluate primary weapon's proc chance
-	if(hand == 13)
-	{
-		weaponDelay = this->attack_timer->GetTimerTime();
-		if(weaponDelay < 1)
-			weaponDelay = 1;
-		hitsPerRound = MAIN_HAND_PROC_INTERVAL / (float)weaponDelay;
-		if(hitsPerRound < 1)
-			hitsPerRound = 1;
-		if(GetDEX() > 75)
-			dexBonus = (float)(GetDEX() - 75) / 1125.000f;
-		procChance = (1.000f + dexBonus) / hitsPerRound;
-		if(debugFlag && this->IsClient() && this->CastToClient()->GetDebugMe())
-			this->Message(LIGHTEN_BLUE, "Debug: Main-hand weapon's proc chance: %f", procChance);
-		if(debugFlag && on->IsClient() && on->CastToClient()->GetDebugMe())
-			on->Message(LIGHTEN_BLUE, "Debug: %s's main-hand weapon's proc chance: %f", this->GetName(), procChance);
-	}
-	//Yeahlight: Evaluate secondary weapon's proc chance
-	else
-	{
-		weaponDelay = this->attack_timer_dw->GetTimerTime();
-		if(weaponDelay < 1)
-			weaponDelay = 1;
-		hitsPerRound = OFF_HAND_PROC_INTERVAL / (float)weaponDelay;
-		if(hitsPerRound < 1)
-			hitsPerRound = 1;
-		if(GetDEX() > 75)
-			dexBonus = (float)(GetDEX() - 75) / 1125.000f;
-		procChance = (1.000f + dexBonus) / hitsPerRound;
-		if(debugFlag && this->IsClient() && this->CastToClient()->GetDebugMe())
-			this->Message(LIGHTEN_BLUE, "Debug: Off-hand weapon's proc chance: %f", procChance);
-		if(debugFlag && on->IsClient() && on->CastToClient()->GetDebugMe())
-			on->Message(LIGHTEN_BLUE, "Debug: %s's off-hand weapon's proc chance: %f", this->GetName(), procChance);
-	}
+	if(!RollProc(on, hand))
+		return;
 
-	//Yeahlight: Chance for the weapon to proc
-	if(MakeRandomFloat(0.000, 1.000) < procChance)
+	//Yeahlight: The mob is under the item's level requirement
+	if(weapon_g->common.level > this->GetLevel())
 	{
-		//Yeahlight: PC is under the item's level requirement
-		if(this->IsClient() && weapon_g->common.level > this->GetLevel())
-		{
+		if(this->IsClient())
 			this->Message(RED, "You lack sufficient will to command this weapon");
-			return;
-		}
-
-		//Yeahlight: Load spell
-		Spell* spell = spells_handler.GetSpellPtr(weapon_g->common.spell_effect_id);
-
-		//Yeahlight: Spell does not exist
-		if(!spell)
-			return;
-
-		//Yeahlight: Record location for spell casting
-		this->casting_spell_x_location = GetX();
-		this->casting_spell_y_location = GetY();
-
-		//Yeahlight: Weapon has a beneficial buff, so cast it on self
-		//           TODO: There are exceptions to this, e.g. detrimental spells on target which should be on self
-		if(spell->IsBeneficialSpell())
-			this->SpellFinished(spell, this->GetID(), SLOT_ITEMSPELL, 0 , true);
-		else
-			this->SpellFinished(spell, on->GetID(), SLOT_ITEMSPELL, 0 , true);
+		return;
 	}
+
+	FinishProc(spell, on);
+}
+
+//o--------------------------------------------------------------
+//| RollProc
+//o--------------------------------------------------------------
+//| Does the spell of a weapon (or of a buff) go off on this swing?
+//| See Combat::ProcChance()
+//o--------------------------------------------------------------
+bool Mob::RollProc(Mob* on, int hand)
+{
+	int delay = (hand == 13 ? attack_timer : attack_timer_dw)->GetTimerTime();
+	//A player's off hand swings when Dual Wield allows it (Client::Process), an NPC's each time
+	int dualWieldChance = 0;
+	if(hand != 13)
+		dualWieldChance = IsClient() ? (CastToClient()->GetSkill(DUEL_WIELD) + GetLevel()) / 4 : 100;
+	double chance = Combat::ProcChance(GetDEX(), delay, dualWieldChance);
+	if(this->IsClient() && this->CastToClient()->GetDebugMe())
+		this->Message(LIGHTEN_BLUE, "Debug: %s proc chance: %f", hand == 13 ? "Main-hand" : "Off-hand", chance);
+	if(on->IsClient() && on->CastToClient()->GetDebugMe())
+		on->Message(LIGHTEN_BLUE, "Debug: %s's %s proc chance: %f", this->GetName(), hand == 13 ? "main-hand" : "off-hand", chance);
+	return MakeRandomFloat(0.000, 1.000) < chance;
+}
+
+//o--------------------------------------------------------------
+//| FinishProc
+//o--------------------------------------------------------------
+//| The spell of a weapon or of a buff goes off: on us if it does
+//| good, on the one we hit if not
+//o--------------------------------------------------------------
+void Mob::FinishProc(Spell* spell, Mob* on)
+{
+	//           TODO: There are exceptions to this, e.g. detrimental spells on target which should be on self
+	this->SpellFinished(spell, spell->IsBeneficialSpell() ? this->GetID() : on->GetID(), SLOT_ITEMSPELL, 0, true);
 }
 
 //o--------------------------------------------------------------
@@ -441,45 +420,12 @@ void Mob::TryWeaponProc(const Item_Struct* weapon_g, Mob *on, int hand)
 //o--------------------------------------------------------------
 void Mob::TryBonusProc(Spell* spell, Mob *on)
 {
-	bool debugFlag = true;
-
 	//Yeahlight: Bonus proc spell is null, target is null or the target is dead; abort
-	if(!(spell && on && on->IsAlive()))
+	if(!(spell && spell->IsValidSpell() && on && on->IsAlive()))
 		return;
 
-	float procChance = 0.00;
-	float hitsPerRound = 0.00;
-	float dexBonus = 0.00;
-	sint16 weaponDelay = 0;
-
-	weaponDelay = this->attack_timer->GetTimerTime();
-	if(weaponDelay < 1)
-		weaponDelay = 1;
-	hitsPerRound = MAIN_HAND_PROC_INTERVAL / (float)weaponDelay;
-	if(hitsPerRound < 1)
-		hitsPerRound = 1;
-	if(GetDEX() > 75)
-		dexBonus = (float)(GetDEX() - 75) / 1125.000f;
-	procChance = (1.000f + dexBonus) / hitsPerRound;
-	if(debugFlag && this->IsClient() && this->CastToClient()->GetDebugMe())
-		this->Message(LIGHTEN_BLUE, "Debug: Spell effect's proc chance: %f", procChance);
-	if(debugFlag && on->IsClient() && on->CastToClient()->GetDebugMe())
-		on->Message(LIGHTEN_BLUE, "Debug: %s's spell effect's proc chance: %f", this->GetName(), procChance);
-
-	//Yeahlight: Chance for the buff's proc effect to trigger
-	if(MakeRandomFloat(0.000, 1.000) < procChance)
-	{
-		//Yeahlight: Record location for spell casting
-		this->casting_spell_x_location = GetX();
-		this->casting_spell_y_location = GetY();
-
-		//Yeahlight: Weapon has a beneficial buff, so cast it on self
-		//           TODO: There are exceptions to this, e.g. detrimental spells on target which should be on self
-		if(spell->IsBeneficialSpell())
-			this->SpellFinished(spell, this->GetID(), SLOT_ITEMSPELL, 0, true);
-		else
-			this->SpellFinished(spell, on->GetID(), SLOT_ITEMSPELL, 0, true);
-	}
+	if(RollProc(on, 13))
+		FinishProc(spell, on);
 }
 
 int32 Mob::GetWeaponDamage(int8 Skill, const Item_Struct* Weapon, Mob* Target)

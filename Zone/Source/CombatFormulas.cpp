@@ -367,6 +367,19 @@ namespace Combat
 		return damage;
 	}
 
+	double ProcChance(int dex, int delay, int dualWieldChance)
+	{
+		if (dex < 0)
+			dex = 0;
+		if (dex > 255)
+			dex = 255;
+		double perMinute = 0.25 + 1.75 * dex / 255.0;
+		double chance = perMinute * delay / 60000.0;
+		if (dualWieldChance > 0)
+			chance *= 50.0 / dualWieldChance;
+		return chance > 1.0 ? 1.0 : chance;
+	}
+
 	float BoundingRadius(int race, float size)
 	{
 		float radius = 6.0f;

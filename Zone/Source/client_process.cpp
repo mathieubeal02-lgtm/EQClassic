@@ -3887,6 +3887,8 @@ void Client::ProcessOP_ShopPlayerBuy(APPLAYER* pApp){
 		Item_Struct* toBuy = Database::Instance()->GetItem(item_nr);
 		if (!toBuy)
 			return;
+		if (CheckLoreConflict(item_nr))	// (it says so)
+			return;
 		if (mp->quantity < 1 || toBuy->common.stackable != 1)
 			mp->quantity = 1;
 		{

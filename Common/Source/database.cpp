@@ -2197,6 +2197,13 @@ std::string Database::AxclassicItemSelect()
 	return select;
 }
 
+// The level of an item's effect is in one of two columns, or in both.
+static uint8 HigherOf(const char* level, const char* level2)
+{
+	int a = atoi(level), b = atoi(level2);
+	return (uint8)(a > b ? a : b);
+}
+
 // Harakiri - Load an Item from nonblob table into Item_Struct.
 // Builds an Item_Struct from one items_axclassic row (columns as in AxclassicItemSelect()).
 // items.raw_data in the public eqclassic_db dump is corrupted (see sql/patches/002), so this is the
@@ -2208,6 +2215,12 @@ bool Database::ItemFromAxclassicRow(MYSQL_ROW row, Item_Struct* item)
 		item->type = (uint8)atoi(row[ItemField::itemclass]);
 		CopyItemString(item->name, sizeof(item->name), row[ItemField::name]);
 		CopyItemString(item->lore, sizeof(item->lore), row[ItemField::lore]);
+		// One per character: the original servers put a star before the text. The client shows "LORE ITEM" by it, and
+		// Client::CheckLoreConflict() refuses the second one.
+		if(atoi(row[ItemField::loregroup]) != 0 && item->lore[0] != '*') {
+			memmove(item->lore + 1, item->lore, sizeof(item->lore) - 2);
+			item->lore[0] = '*';
+		}
 		CopyItemString(item->idfile, sizeof(item->idfile), row[ItemField::idfile]);
 		// id = item_nr
 		item->item_nr = (uint32)atoul(row[ItemField::id]);
@@ -2362,12 +2375,26 @@ bool Database::ItemFromAxclassicRow(MYSQL_ROW row, Item_Struct* item)
 			// the actual haste value is however not the one from the spell haste but different for each item
 			// we store the haste in the level field
 			int haste = (uint8)atoul(row[ItemField::haste]);
+			// What a weapon does when it hits and what a worn item does all the time go to the same place as a click, as
+			// the original servers sent them: an item has one effect, its type says which, and the level is the one it
+			// asks for (weapon) or is cast at (worn). Not the spells that came after the client's (SPDAT_RECORDS).
+			const int lastSpell = 3699;
+			int worn = atoi(row[ItemField::worneffect]);
+			int proc = item->common.itemType == ItemTypePoison ? 0 : atoi(row[ItemField::proceffect]);	// (a poison: above)
 
 			if(haste > 0) {
 				item->common.level = haste;
 				item->common.effecttype = ET_WornEffect;
 				item->common.clicktype = ET_WornEffect;					
 				item->common.click_effect_id = 998;					
+			} else if(worn > 0 && worn <= lastSpell) {
+				item->common.effecttype = item->common.clicktype = ET_WornEffect;
+				item->common.click_effect_id = worn;
+				item->common.level = item->common.clicklevel2 = HigherOf(row[ItemField::wornlevel], row[ItemField::wornlevel2]);
+			} else if(proc > 0 && proc <= lastSpell) {
+				item->common.effecttype = item->common.clicktype = ET_CombatProc;
+				item->common.click_effect_id = proc;
+				item->common.level = item->common.clicklevel2 = HigherOf(row[ItemField::proclevel], row[ItemField::proclevel2]);
 			} else {
 				item->common.effecttype = item->common.clicktype;	
 			}

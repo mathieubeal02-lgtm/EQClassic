@@ -929,6 +929,84 @@ namespace
 	}
 
 	// eqbot test: in-zone scenarios against the legacy servers, one [ OK ]/[FAIL] line each.
+	void Drop(std::vector<Packet*> got) { DeleteAll(got); }
+
+	// The closest merchant; EQBOT_SHOP_NPC=<name prefix> picks one whatever the distance.
+	const SpawnInfo* ClosestMerchant(const std::vector<SpawnInfo>& spawns, float meX, float meY)
+	{
+		const SpawnInfo* merchant = 0;
+		float best = 1e30f;
+		for (size_t i = 0; i < spawns.size(); i++)
+		{
+			if (spawns[i].npc != 1 || (spawns[i].cls != 41 && spawns[i].cls != 32))	// Sony's 41; our MERCHANT is 32
+				continue;
+			if (getenv("EQBOT_SHOP_NPC") && spawns[i].name.compare(0, strlen(getenv("EQBOT_SHOP_NPC")), getenv("EQBOT_SHOP_NPC")) != 0)
+				continue;
+			float d = (spawns[i].x - meX) * (spawns[i].x - meX) + (spawns[i].y - meY) * (spawns[i].y - meY);
+			if (d < best) { best = d; merchant = &spawns[i]; }
+		}
+		return merchant;
+	}
+
+	struct Goods { int slot, item, cost; bool stack; };
+
+	// Goes next to a merchant and opens its shop. False: it did not open.
+	bool OpenShop(EqSession& z, const std::string& charname, const SpawnInfo& merchant, std::vector<Goods>& goods)
+	{
+		uint16_t aim[2] = { (uint16_t)merchant.id, 0 };
+		z.Send(kClientTarget, aim, sizeof(aim));
+		z.Poll(300);
+		Say(z, charname, "#loc");
+		std::string where;
+		Drop(Collect(z, 5000, [&](const std::vector<Packet*>& g) { return HasText(g, "s Location:", &where); }));
+		float mx = merchant.x, my = merchant.y, mz = merchant.z;
+		size_t at = where.find("Location:");
+		if (at != std::string::npos)
+			sscanf(where.c_str() + at + 9, " %f, %f, %f", &mx, &my, &mz);
+		unsigned char u[15];
+		memset(u, 0, sizeof(u));
+		short y = (short)my, x = (short)(mx + 3), zz = (short)((mz + 4) * 10);
+		memcpy(u + 5, &y, 2); memcpy(u + 7, &x, 2); memcpy(u + 9, &zz, 2);
+		u[3] = HeadingTowards(x, y, mx, my);
+		z.Send(kClientUpdate, u, sizeof(u));
+		z.Poll(500);
+		// OP_ShopRequest: Merchant_Click_Struct (entity id, player id, 4 bytes, price multiplier)
+		unsigned char click[16];
+		memset(click, 0, sizeof(click));
+		click[0] = merchant.id & 0xff; click[1] = merchant.id >> 8;
+		z.Send(0x0b20, click, sizeof(click));
+		std::vector<Packet*> shop = Collect(z, 4000, [](const std::vector<Packet*>&) { return false; });
+		bool opened = false;
+		for (size_t i = 0; i < shop.size(); i++)
+		{
+			const Packet* p = shop[i];
+			if (p->opcode == 0x0b20 && p->size >= 9 && p->pBuffer[8] == 1)
+				opened = true;
+			if (p->opcode != 0x0c20 || p->size < 5 + 193)
+				continue;
+			const unsigned char* it = p->pBuffer + 5;
+			Goods g;
+			g.slot = (short)(it[134] | (it[135] << 8));
+			g.item = it[130] | (it[131] << 8);
+			g.cost = it[140] | (it[141] << 8) | (it[142] << 16) | (it[143] << 24);
+			g.stack = it[187] == 1;
+			goods.push_back(g);
+		}
+		DeleteAll(shop);
+		return opened;
+	}
+
+	// OP_ShopPlayerBuy: Merchant_Purchase_Struct (npc, player, slot, 2 bytes, quantity at 12, cost at 16)
+	void SendBuy(EqSession& z, const SpawnInfo& merchant, int slot, int qty)
+	{
+		unsigned char buy[20];
+		memset(buy, 0, sizeof(buy));
+		buy[0] = merchant.id & 0xff; buy[1] = merchant.id >> 8;
+		buy[8] = slot & 0xff; buy[9] = slot >> 8;
+		buy[12] = (unsigned char)qty;
+		z.Send(0x2720, buy, sizeof(buy));
+	}
+
 	int Test(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname)
 	{
 		EqSession z;
@@ -1262,18 +1340,7 @@ namespace
 			int qty = shopEnv ? atoi(shopEnv) : 5;
 			float meX = 0, meY = 0;
 			if (pp.size() >= 2416) { memcpy(&meY, &pp[2408], 4); memcpy(&meX, &pp[2412], 4); }
-			const SpawnInfo* merchant = 0;
-			float best = 1e30f;
-			for (size_t i = 0; i < spawns.size(); i++)
-			{
-				if (spawns[i].npc != 1 || (spawns[i].cls != 41 && spawns[i].cls != 32))	// Sony's 41; our MERCHANT is 32
-					continue;
-				// EQBOT_SHOP_NPC=<name prefix> picks one merchant whatever the distance
-				if (getenv("EQBOT_SHOP_NPC") && spawns[i].name.compare(0, strlen(getenv("EQBOT_SHOP_NPC")), getenv("EQBOT_SHOP_NPC")) != 0)
-					continue;
-				float d = (spawns[i].x - meX) * (spawns[i].x - meX) + (spawns[i].y - meY) * (spawns[i].y - meY);
-				if (d < best) { best = d; merchant = &spawns[i]; }
-			}
+			const SpawnInfo* merchant = ClosestMerchant(spawns, meX, meY);
 			if (!merchant)
 			{
 				std::set<int> classes;
@@ -1284,62 +1351,17 @@ namespace
 			}
 			else
 			{
-				uint16_t aim[2] = { (uint16_t)merchant->id, 0 };
-				z.Send(kClientTarget, aim, sizeof(aim));
-				z.Poll(300);
-				Say(z, charname, "#loc");
-				std::string where;
-				std::vector<Packet*> l = Collect(z, 5000, [&](const std::vector<Packet*>& g) { return HasText(g, "s Location:", &where); });
-				DeleteAll(l);
-				float mx = merchant->x, my = merchant->y, mz = merchant->z;
-				size_t at = where.find("Location:");
-				if (at != std::string::npos)
-					sscanf(where.c_str() + at + 9, " %f, %f, %f", &mx, &my, &mz);
-				unsigned char u[15];
-				memset(u, 0, sizeof(u));
-				short y = (short)my, x = (short)(mx + 3), zz = (short)((mz + 4) * 10);
-				memcpy(u + 5, &y, 2); memcpy(u + 7, &x, 2); memcpy(u + 9, &zz, 2);
-				u[3] = HeadingTowards(x, y, mx, my);
-				z.Send(kClientUpdate, u, sizeof(u));
-				z.Poll(500);
-				// OP_ShopRequest: Merchant_Click_Struct (entity id, player id, 4 bytes, price multiplier)
-				unsigned char click[16];
-				memset(click, 0, sizeof(click));
-				click[0] = merchant->id & 0xff; click[1] = merchant->id >> 8;
-				z.Send(0x0b20, click, sizeof(click));
-				std::vector<Packet*> shop = Collect(z, 4000, [](const std::vector<Packet*>&) { return false; });
-				bool opened = false;
-				int slot = -1, item = 0, cost = 0, cheapest = 0x7fffffff, items = 0;
+				std::vector<Goods> shop;
+				bool opened = OpenShop(z, charname, *merchant, shop);
+				int slot = -1, item = 0, cost = 0, items = (int)shop.size();
 				for (size_t i = 0; i < shop.size(); i++)
-				{
-					const Packet* p = shop[i];
-					if (p->opcode == 0x0b20 && p->size >= 9 && p->pBuffer[8] == 1)
-						opened = true;
-					if (p->opcode != 0x0c20 || p->size < 5 + 193)
-						continue;
-					items++;
-					const unsigned char* it = p->pBuffer + 5;
-					int c = it[140] | (it[141] << 8) | (it[142] << 16) | (it[143] << 24);
-					if (it[187] == 1 && c > 0 && c < cheapest)
-					{
-						cheapest = c;
-						cost = c;
-						item = it[130] | (it[131] << 8);
-						slot = (short)(it[134] | (it[135] << 8));
-					}
-				}
-				DeleteAll(shop);
+					if (shop[i].stack && shop[i].cost > 0 && (slot < 0 || shop[i].cost < cost))
+						{ cost = shop[i].cost; item = shop[i].item; slot = shop[i].slot; }
 				if (!opened || slot < 0)
 					Step(false, "merchant buy", std::string(opened ? "no stack for sale" : "the shop did not open") + " (" + merchant->name + ", " + std::to_string(items) + " items)");
 				else
 				{
-					// OP_ShopPlayerBuy: Merchant_Purchase_Struct (npc, player, slot, 2 bytes, quantity at 12, cost at 16)
-					unsigned char buy[20];
-					memset(buy, 0, sizeof(buy));
-					buy[0] = merchant->id & 0xff; buy[1] = merchant->id >> 8;
-					buy[8] = slot & 0xff; buy[9] = slot >> 8;
-					buy[12] = (unsigned char)qty;
-					z.Send(0x2720, buy, sizeof(buy));
+					SendBuy(z, *merchant, slot, qty);
 					std::vector<Packet*> r = Collect(z, 4000, [](const std::vector<Packet*>& g) {
 						for (size_t i = 0; i < g.size(); i++) if (g[i]->opcode == 0x2720) return true;
 						return HasText(g, "afford"); });
@@ -1622,6 +1644,183 @@ namespace
 		return failures ? 1 : 0;
 	}
 
+	// OP_Action (target, source, type at 8, spell at 10): something of ours reached the target
+	bool IsBlow(const Packet* p, int source, int target)
+	{
+		return p->opcode == kAction && p->size >= 16 && (p->pBuffer[0] | (p->pBuffer[1] << 8)) == target &&
+		       (p->pBuffer[4] | (p->pBuffer[5] << 8)) == source;
+	}
+
+	// Something to hit, next to us (GM #spawn; nothing hurts us meanwhile): auto-attack until enough() is content or ms have
+	// gone. Returns its id, 0 when it did not appear.
+	int HitDummy(EqSession& z, const std::string& charname, const std::vector<SpawnInfo>& spawns, const std::string& name, int ms, std::string& said,
+	             const std::function<bool(const std::vector<Packet*>&, int)>& enough)
+	{
+		Say(z, charname, "#invul 1");
+		Say(z, charname, "#spawn " + name + " 1 1 0 30000 - 1");	// name race level material hp gender class
+		int prey = 0;
+		Drop(Collect(z, 10000, [&](const std::vector<Packet*>&) {
+			for (size_t i = 0; i < spawns.size(); i++)
+				if (spawns[i].name.compare(0, name.size(), name) == 0)
+					prey = spawns[i].id;
+			return prey != 0; }));
+		if (prey)
+		{
+			uint16_t aim[2] = { (uint16_t)prey, 0 };
+			z.Send(kClientTarget, aim, sizeof(aim));
+			Say(z, charname, "#loc");
+			std::string where;
+			Drop(Collect(z, 5000, [&](const std::vector<Packet*>& g) { return HasText(g, "s Location:", &where); }));
+			float px = 0, py = 0, pz = 0;
+			size_t at = where.find("Location:");
+			if (at != std::string::npos)
+				sscanf(where.c_str() + at + 9, " %f, %f, %f", &px, &py, &pz);
+			unsigned char u[15];
+			memset(u, 0, sizeof(u));
+			short y = (short)py, x = (short)(px + 2), zz = (short)(pz * 10);
+			memcpy(u + 5, &y, 2); memcpy(u + 7, &x, 2); memcpy(u + 9, &zz, 2);
+			u[3] = HeadingTowards(x, y, px, py);
+			z.Send(kClientUpdate, u, sizeof(u));
+			uint32_t on = 1, off = 0;
+			z.Send(kAutoAttack, &on, sizeof(on));
+			std::vector<Packet*> got = Collect(z, ms, [&](const std::vector<Packet*>& g) { return enough(g, prey); });
+			said = LastTexts(got, 3);
+			DeleteAll(got);
+			z.Send(kAutoAttack, &off, sizeof(off));
+			Say(z, charname, "#kill");
+		}
+		Say(z, charname, "#invul 0");
+		return prey;
+	}
+
+	// eqbot effects: items do what they say. The client is told the spell of a weapon and of a worn item, and what is one per
+	// character; a second one is refused, by the zone and by a merchant (when one here sells the weapon); the worn spell heals; the
+	// weapon's goes off on what it hits. GM account, with 255 in dexterity or it takes long.
+	int Effects(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname)
+	{
+		struct { int id, slot, spell, type; const char* step; } things[2] = {
+			{ 11503, 17, 949, 2, "a worn effect" },		// Rubicite Breastplate: Rubicite Aura, 3 hit points a tick
+			{ 6692, 13, 94, 0, "a weapon's effect" } };	// Smoldering Brand: Burn, at any level
+		EqSession z;
+		ZoneState st;
+		if (!EnterZone(host, user, pass, charname, z, st))
+			return 1;
+		std::vector<SpawnInfo> spawns = DecodeSpawns(st.spawnPackets);
+		for (size_t i = 0; i < st.newSpawnPackets.size(); i++)
+		{
+			std::vector<unsigned char> d = st.newSpawnPackets[i];
+			Decrypt(d, 0, 0x65e7, 9, 13, false);
+			spawns.push_back(ParseSpawn(&d[4]));
+		}
+		g_spawns = &spawns;
+		auto nothing = [](const std::vector<Packet*>&) { return false; };
+		uint16_t self[2] = { (uint16_t)st.myId, 0 };
+		std::vector<Packet*> got;
+		char b[200];
+		Say(z, charname, "#clearcursor");
+		Drop(Collect(z, 1500, nothing));
+		z.Send(kClientTarget, self, sizeof(self));
+		for (int t = 0; t < 2; t++)
+		{
+			std::string summon = "#si " + std::to_string(things[t].id);
+			Say(z, charname, summon);
+			got = Collect(z, 30000, [](const std::vector<Packet*>& g) { return SummonedItemId(g) != 0; });
+			int spell = 0, type = -1;
+			char lore = 0;
+			for (size_t i = 0; i < got.size(); i++)
+				if (got[i]->opcode == kSummonedItem && got[i]->size >= 222)
+				{
+					const unsigned char* it = got[i]->pBuffer;
+					lore = (char)it[35]; type = it[219]; spell = it[220] | (it[221] << 8);
+				}
+			DeleteAll(got);
+			snprintf(b, sizeof(b), "item %d: spell %d type %d, %s", things[t].id, spell, type, lore == '*' ? "one per character" : "any number");
+			Step(spell == things[t].spell && type == things[t].type && lore == '*', things[t].step, b);
+			MoveItem(z, kCursor, things[t].slot);
+			Drop(Collect(z, 1500, nothing));
+			Say(z, charname, summon);
+			std::string refusal;
+			got = Collect(z, 5000, [&](const std::vector<Packet*>& g) { return SummonedItemId(g) != 0 || HasText(g, "Duplicate Lore", &refusal); });
+			Step(!refusal.empty(), "a second one", refusal.empty() ? "given" : "refused: " + refusal);
+			DeleteAll(got);
+			Say(z, charname, "#clearcursor");
+			Drop(Collect(z, 1000, nothing));
+		}
+		// a merchant asks no money for what it does not sell
+		std::vector<unsigned char> pp = DecodeProfile(st.profile);
+		float meX = 0, meY = 0;
+		if (pp.size() >= 2416) { memcpy(&meY, &pp[2408], 4); memcpy(&meX, &pp[2412], 4); }
+		const SpawnInfo* merchant = ClosestMerchant(spawns, meX, meY);
+		std::vector<Goods> shop;
+		int slot = -1;
+		if (merchant && OpenShop(z, charname, *merchant, shop))
+			for (size_t i = 0; i < shop.size(); i++)
+				if (shop[i].item == things[1].id)
+					slot = shop[i].slot;
+		if (slot < 0)
+			printf("[ -- ] %-22s %s\n", "a second one bought", (std::string("skipped: not sold by ") + (merchant ? merchant->name : "anybody")).c_str());
+		else
+		{
+			SendBuy(z, *merchant, slot, 1);
+			std::string refusal;
+			bool sold = false;
+			got = Collect(z, 5000, [&](const std::vector<Packet*>& g) {
+				for (size_t i = 0; i < g.size(); i++) if (g[i]->opcode == 0x2720) sold = true;
+				return sold || HasText(g, "Duplicate Lore", &refusal); });
+			Step(!sold && !refusal.empty(), "a second one bought", sold ? "sold" : refusal.empty() ? LastTexts(got) : "refused: " + refusal);
+			DeleteAll(got);
+			z.Send(0x3720, 0, 0);	// close the window
+			Drop(Collect(z, 800, nothing));
+		}
+		// hurt a little, we heal by three more a tick (alone: 1 standing, none when hungry)
+		z.Send(kClientTarget, self, sizeof(self));
+		std::string ticks;
+		int most = 0;
+		bool hurt = false;
+		auto ourHp = [&](const std::vector<Packet*>& g) {
+			int last = -1;
+			most = 0; ticks.clear();
+			for (size_t i = 0; i < g.size(); i++)
+				if (g[i]->opcode == (int16)0xb220 && g[i]->size >= 12 && (g[i]->pBuffer[0] | (g[i]->pBuffer[1] << 8)) == st.myId)	// SpawnHPUpdate: id, cur, max
+				{
+					int hp[2];
+					memcpy(hp, g[i]->pBuffer + 4, 8);
+					hurt = hp[0] < hp[1];
+					if (last >= 0 && hp[0] - last > most) most = hp[0] - last;
+					last = hp[0];
+					ticks += (ticks.empty() ? "" : " ") + std::to_string(hp[0]) + "/" + std::to_string(hp[1]);
+				} };
+		for (int cast = 0; cast < 6 && !hurt; cast++)	// (it can be resisted)
+		{
+			Say(z, charname, "#castspell 94");
+			Drop(Collect(z, 5000, [&](const std::vector<Packet*>& g) { ourHp(g); return hurt; }));
+		}
+		if (hurt)
+			Drop(Collect(z, 40000, [&](const std::vector<Packet*>& g) { ourHp(g); return most >= 3; }));
+		Step(most >= 3, "the worn one heals", (hurt ? "hit points: " : "not hurt; hit points: ") + (ticks.empty() ? "no news" : ticks));
+		// and the weapon burns what it hits
+		int blows = 0, burns = 0;
+		std::string said;
+		int prey = HitDummy(z, charname, spawns, "Effecttest", 300000, said, [&](const std::vector<Packet*>& g, int dummy) {
+			blows = burns = 0;
+			for (size_t i = 0; i < g.size(); i++)
+				if (IsBlow(g[i], st.myId, dummy))
+					{ if ((g[i]->pBuffer[10] | (g[i]->pBuffer[11] << 8)) == things[1].spell) burns++; else blows++; }
+			return burns > 0; });
+		snprintf(b, sizeof(b), "spell %d after %d blows", things[1].spell, blows);
+		Step(burns > 0, "the weapon's goes off", !prey ? "nothing to hit: not spawned" : burns ? std::string(b) : "never in " + std::to_string(blows) + " blows: " + said);
+		for (int t = 0; t < 2; t++)
+		{
+			MoveItem(z, things[t].slot, kCursor);
+			z.Poll(500);
+			MoveItem(z, kCursor, kDestroy);
+			Drop(Collect(z, 1000, nothing));
+		}
+		g_spawns = 0;
+		z.Disconnect();
+		return failures ? 1 : 0;
+	}
+
 	// eqbot wield: a weapon taken back from our corpse hits like a weapon. The zone put it in the hand, but melee read
 	// the one it knew at zone-in, none: bare hands until the next zone. GM account; the character dies.
 	int Wield(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname)
@@ -1719,49 +1918,15 @@ namespace
 		Step(inHand == weapon, "weapon taken back", b);
 		snprintf(b, sizeof(b), "at %.1f, we died at %.1f", corpseZ, diedZ);
 		Step(fabsf(corpseZ - diedZ) < 1, "the height of our corpse", b);	// (a bot looks for it on that floor)
-		// something to hit, next to us
-		Say(z, charname, "#invul 1");
-		Say(z, charname, "#spawn Wieldtest 1 1 0 3000 - 1");	// name race level material hp gender class
-		int prey = 0;
-		DeleteAll(got = Collect(z, 10000, [&](const std::vector<Packet*>&) {
-			for (size_t i = 0; i < spawns.size(); i++)
-				if (spawns[i].name.compare(0, 9, "Wieldtest") == 0)
-					prey = spawns[i].id;
-			return prey != 0; }));
 		std::map<int, int> types;
 		std::string said;
-		if (prey)
-		{
-			uint16_t aim[2] = { (uint16_t)prey, 0 };
-			z.Send(kClientTarget, aim, sizeof(aim));
-			Say(z, charname, "#loc");
-			std::string where;
-			DeleteAll(got = Collect(z, 5000, [&](const std::vector<Packet*>& g) { return HasText(g, "s Location:", &where); }));
-			float px = 0, py = 0, pz = 0;
-			size_t at = where.find("Location:");
-			if (at != std::string::npos)
-				sscanf(where.c_str() + at + 9, " %f, %f, %f", &px, &py, &pz);
-			unsigned char u[15];
-			memset(u, 0, sizeof(u));
-			short y = (short)py, x = (short)(px + 2), zz = (short)(pz * 10);
-			memcpy(u + 5, &y, 2); memcpy(u + 7, &x, 2); memcpy(u + 9, &zz, 2);
-			u[3] = HeadingTowards(x, y, px, py);
-			z.Send(kClientUpdate, u, sizeof(u));
-			uint32_t on = 1, off = 0;
-			z.Send(kAutoAttack, &on, sizeof(on));
-			got = Collect(z, 25000, [&](const std::vector<Packet*>& g) {
-				types.clear();
-				int n = 0;
-				for (size_t i = 0; i < g.size(); i++)
-					if (g[i]->opcode == kAction && g[i]->size >= 16 && (g[i]->pBuffer[0] | (g[i]->pBuffer[1] << 8)) == prey &&
-					    (g[i]->pBuffer[4] | (g[i]->pBuffer[5] << 8)) == st.myId)
-						{ types[g[i]->pBuffer[8]]++; n++; }
-				return n >= 4; });
-			said = LastTexts(got, 3);
-			DeleteAll(got);
-			z.Send(kAutoAttack, &off, sizeof(off));
-			Say(z, charname, "#kill");
-		}
+		int prey = HitDummy(z, charname, spawns, "Wieldtest", 25000, said, [&](const std::vector<Packet*>& g, int dummy) {
+			types.clear();
+			int n = 0;
+			for (size_t i = 0; i < g.size(); i++)
+				if (IsBlow(g[i], st.myId, dummy))
+					{ types[g[i]->pBuffer[8]]++; n++; }
+			return n >= 4; });
 		std::string seen;
 		for (std::map<int, int>::iterator it = types.begin(); it != types.end(); ++it)
 		{
@@ -1770,7 +1935,6 @@ namespace
 		}
 		Step(types.count(0x01) && !types.count(0x04), "it hits like a weapon", !prey ? "nothing to hit: not spawned" : types.empty() ? "no blow: " + said
 			: "attack types " + seen + " (0x01 slash, 0x04 punch)");
-		Say(z, charname, "#invul 0");
 		MoveItem(z, 13, kCursor);
 		z.Poll(500);
 		MoveItem(z, kCursor, kDestroy);
@@ -5636,6 +5800,7 @@ namespace
 		                "       eqbot play   <login-host> <user> <password> <character>\n"
 		                "       eqbot test   <login-host> <user> <password> <character>\n"
 		                "       eqbot wield  <login-host> <user> <password> <character>\n"
+		                "       eqbot effects <login-host> <user> <password> <character>\n"
 		                "       eqbot chat   <login-host> <user> <password> <character> [lines=300]\n"
 		                "       eqbot group  <login-host> <password> <user:character> <user:character> <user:character>\n"
 		                "       eqbot walk   <login-host> <user> <password> <character> <waypoints file> [seconds=60]\n"
@@ -5658,6 +5823,8 @@ int main(int argc, char** argv)
 		return Test(argv[2], argv[3], argv[4], argv[5]);
 	if (argc >= 6 && std::string(argv[1]) == "wield")
 		return Wield(argv[2], argv[3], argv[4], argv[5]);
+	if (argc >= 6 && std::string(argv[1]) == "effects")
+		return Effects(argv[2], argv[3], argv[4], argv[5]);
 	if (argc >= 7 && std::string(argv[1]) == "group")
 		return GroupTest(argv[2], argv[3], argv[4], argv[5], argv[6]);
 	if (argc >= 6 && std::string(argv[1]) == "chat")

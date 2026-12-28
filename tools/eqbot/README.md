@@ -13,6 +13,7 @@ build/bin/eqbot test   <login-host> <user> <password> <character>   # GM account
 build/bin/eqbot chat   <login-host> <user> <password> <character> [lines=300]   # each line said must come back as written
 build/bin/eqbot group  <login-host> <password> <user:character> <user:character> <user:character>   # who joins a group leaves its own
 build/bin/eqbot wield  <login-host> <user> <password> <character>   # GM account; dies with a weapon in hand, takes it back, hits
+build/bin/eqbot effects <login-host> <user> <password> <character>  # GM account; a weapon's spell, a worn one, a second unique item refused
 ```
 Without CMake, `tools/eqbot/build.sh` compiles it with g++ alone (needs libssl-dev and zlib1g-dev).
 

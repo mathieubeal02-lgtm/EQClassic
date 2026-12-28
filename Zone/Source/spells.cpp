@@ -291,7 +291,8 @@ void Mob::SpellFinished(Spell* spell, int32 target_id, int16 slot,int16 inventor
 		}
 		//Yeahlight: PC is out of range of its target (range to target is ignored for self and PBAoE spells)
 		//Melinko: Added check for Group Spells, fixes target out of range bug for group songs/spells
-		if(this->IsClient() && !spell->IsSelfTargetSpell() && !spell->IsGroupSpell() && target->DistNoZ(this) > spell->GetSpellRange())
+		//(the spell of a weapon that hits is within reach: many of them have no range at all)
+		if(this->IsClient() && !weaponProc && !spell->IsSelfTargetSpell() && !spell->IsGroupSpell() && target->DistNoZ(this) > spell->GetSpellRange())
 		{
 			this->Message(RED, "Your target is out of range, get closer!");
 			InterruptSpell(false, false);
@@ -390,7 +391,7 @@ void Mob::SpellFinished(Spell* spell, int32 target_id, int16 slot,int16 inventor
 
 	//Yeahlight: Caster has moved significantly (3 units for PCs, 8 units for NPCs)
 	//           TODO: 8 units for raid bosses may not be sufficient (See: Vox)
-	if(this->DistanceToLocation(casting_spell_x_location, casting_spell_y_location) > (IsClient() ? 3 : 8))
+	if(!weaponProc && this->DistanceToLocation(casting_spell_x_location, casting_spell_y_location) > (IsClient() ? 3 : 8))
 	{
 		CAST_CLIENT_DEBUG_PTR(this)->Log(CP_SPELL, "Mob::SpellFinished(spell_name = %s): interrupting spell because you moved.", spell->GetSpellName());
 		//Yeahlight: Mob is not a bard
@@ -407,9 +408,11 @@ void Mob::SpellFinished(Spell* spell, int32 target_id, int16 slot,int16 inventor
 		}
 	}
 
-	SetCastingSpell(NULL);
+	//The spell of a weapon is not the one being cast: a bard fights while singing, and the song goes on
+	if(!weaponProc)
+		SetCastingSpell(NULL);
 
-	if(this->GetCastingSpell() && this->GetCastingSpell() != spell)
+	if(!weaponProc && this->GetCastingSpell() && this->GetCastingSpell() != spell)
 	{
 		this->CastToClient()->Message(RED, "You're already casting another spell!");
 	}
@@ -434,7 +437,7 @@ void Mob::SpellFinished(Spell* spell, int32 target_id, int16 slot,int16 inventor
 
 		// Pinedepain: Moved this part of code here because there's no bard animation when the bard doesn't have the required instrument
 		// Pinedepain: If we are a bard using a song, the song recast itself in 6 seconds, with the same spell_id and target_id
-		if(IsClient() && IsBard() && spell->IsBardSong())
+		if(IsClient() && IsBard() && spell->IsBardSong() && !weaponProc)
 		{
 			// Pinedepain // If we have the required instrument, it's ok!
 			if(CastToClient()->HasRequiredInstrument(spell->GetSpellID()))
@@ -512,7 +515,7 @@ void Mob::SpellFinished(Spell* spell, int32 target_id, int16 slot,int16 inventor
 		}*/
 
 		// Pinedepain // If we're a bard and not using a song or a weapon proc, we need to know that we can cast again
-		if((IsClient() && !IsBard()) || (IsClient() && IsBard() && !spell->IsBardSong())) 
+		if(!weaponProc && ((IsClient() && !IsBard()) || (IsClient() && IsBard() && !spell->IsBardSong())))
 		{
 			/* Tell client it can cast again */
 			/*outapp = new APPLAYER(OP_ManaChange, sizeof(ManaChange_Struct));
