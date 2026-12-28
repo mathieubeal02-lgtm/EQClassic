@@ -165,8 +165,12 @@ if ! grep -q 'zone=qeytoqrg action=EnterZone' logs/eqbot-qeynos.log || ! grep -q
   exit 1
 fi
 kill $hills || true
-echo "-- a new character gets one guild letter, that of its city and its god (patch 037)"
-born() {	# <account> <name> <race> <class> <deity> <first zone> <what the packs must hold, item or item x charges>
+place() {	# <zone> <x> <y> <z> <characters, quoted>: in the profile y, x, z at 2408 and the zone's name at 2424
+  db eqclassic -e "UPDATE character_ SET zonename = '', profile = INSERT(INSERT(profile, 2409, 12, UNHEX('$(python3 -c "import struct; print(struct.pack('<3f', $3, $2, $4).hex())")')),
+                   2425, 15, RPAD('$1', 15, '\\0')) WHERE name IN ($5);"
+}
+echo "-- a new character gets one guild letter, that of its city and its god (patch 037), and the client is given it (039)"
+born() {	# <account> <name> <race> <class> <deity> <first zone> <what the packs must hold, item or item x charges> <weapon>:<its model>
   sleep 3
   EQBOT_RACE=$3 EQBOT_CLASS=$4 EQBOT_DEITY=$5 EQBOT_ZONE=$6 "$EQBOT" create 127.0.0.1 "$1" botpass "$2" > logs/eqbot-create.log || { cat logs/eqbot-create.log; exit 1; }
   local has
@@ -177,11 +181,21 @@ items = [(struct.unpack_from('<H', p, 168 + 2 * k)[0], p[348 + 10 * k + 2]) for 
 print(*('%d%s' % (i, 'x%d' % n if n and i in (9990, 9991) else '') for i, n in items if i not in (0, 0xffff)))")
   echo "$2 ($3 $4, god $5, $6): $has"
   [ "$has" = "$7" ] || { echo "expected: $7"; exit 1; }
+  # in game (the zone that runs is Grobb): an item the servers do not know arrives as item 0
+  place grobb 230 -31 4 "'$2'"
+  sleep 3
+  EQBOT_VERBOSE=1 "$EQBOT" play 127.0.0.1 "$1" botpass "$2" > logs/eqbot-born.log || { cat logs/eqbot-born.log; exit 1; }
+  local got model
+  got=$(sed -n 's/^\[ OK \] packs *//p' logs/eqbot-born.log)
+  model=$(sed -n "s/^ *item *${8%:*}  slot .* model \([^ ]*\) .*/\1/p" logs/eqbot-born.log)
+  echo "   in game: $got, weapon ${8%:*} shown as $model"
+  [ "$got" = "$(echo "$7" | sed 's/x[0-9]*//g')" ] || { echo "not what the packs hold"; exit 1; }
+  [ "$model" = "${8#*:}" ] || { echo "expected ${8#*:} (patch 038)"; exit 1; }
 }
-born bot_056 Qciletone human   cleric 207 qeynos   "9990x5 9991x5 9999 9993 9985 18715 9979"
-born bot_057 Qcilettwo human   wizard 201 qcat     "9982 9990x5 9991x5 9997 9986 9988 18852"
-born bot_058 Qcilettri human   wizard 396 freportw "9990x5 9991x5 9997 9986 9988 18739 9979"
-born bot_059 Qciletfor halfelf rogue  396 gfaydark "9990x5 9991x5 9997 18784"
+born bot_056 Qciletone human   cleric 207 qeynos   "9990x5 9991x5 9999 9993 9985 18715 9979" 9999:IT18
+born bot_057 Qcilettwo human   wizard 201 qcat     "9982 9990x5 9991x5 9997 9986 9988 18852" 9997:IT5
+born bot_058 Qcilettri human   wizard 396 freportw "9990x5 9991x5 9997 9986 9988 18739 9979" 9997:IT5
+born bot_059 Qciletfor halfelf rogue  396 gfaydark "9990x5 9991x5 9997 18784" 9997:IT5
 echo "-- a weapon taken back from our corpse hits like a weapon"
 sleep 5
 "$EQBOT" wield 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
@@ -195,10 +209,6 @@ sleep 2
 "$EQBOT" create 127.0.0.1 "${LS_USER}2" "$LS_PASS" Qcibottwo > logs/eqbot-create.log || { cat logs/eqbot-create.log; exit 1; }
 sleep 3
 "$EQBOT" create 127.0.0.1 "${LS_USER}3" "$LS_PASS" Qcibottri > logs/eqbot-create.log || { cat logs/eqbot-create.log; exit 1; }
-place() {	# <zone> <x> <y> <z> <characters, quoted>: in the profile y, x, z at 2408 and the zone's name at 2424
-  db eqclassic -e "UPDATE character_ SET zonename = '', profile = INSERT(INSERT(profile, 2409, 12, UNHEX('$(python3 -c "import struct; print(struct.pack('<3f', $3, $2, $4).hex())")')),
-                   2425, 15, RPAD('$1', 15, '\\0')) WHERE name IN ($5);"
-}
 three() { "$EQBOT" group 127.0.0.1 "$LS_PASS" "$LS_USER:$CHAR" "${LS_USER}2:Qcibottwo" "${LS_USER}3:Qcibottri" > logs/eqbot-group.log 2>&1 && grep -A9 'in zone.*Qcibottri' logs/eqbot-group.log || { cat logs/eqbot-group.log; exit 1; }; }
 place grobb 230 -31 4 "'$CHAR', 'Qcibottwo', 'Qcibottri'"
 sleep 3
