@@ -178,8 +178,6 @@ namespace EQC
 					// Add Starting items and locations to the newly created char
 					Database::Instance()->SetStartingItems(&cc, (int8) cc.race, (int8) cc.class_, (char*) &cc.name);
 					Database::Instance()->SetStartingLocations(&cc, (int8) cc.race, (int8) cc.class_, (char*) &cc.name);
-					cc.invItemProprieties[22].charges=5;//we have 5 food
-					cc.invItemProprieties[23].charges=5;//we have 5 drink
 
 					//If the player has a 100+ admin level, flag the character GM automagically.
 					if(this->admin >= 100)

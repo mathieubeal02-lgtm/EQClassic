@@ -17,6 +17,7 @@
 #include "EQCUtils.hpp"
 #include "database.h"
 #include "SQLEscape.h"
+#include "StartingItems.h"
 #include "races.h"
 #include "deity.h"
 #include "itemtypes.h"
@@ -3287,7 +3288,7 @@ bool Database::SetStartingItems(PlayerProfile_Struct *cc, int8 si_race, int8 si_
 {
 	char errbuf[MYSQL_ERRMSG_SIZE];
 	char* query = 0;
-	int i = 22;
+	int i = kFirstPackSlot;
 	MYSQL_RES *result;
 	MYSQL_ROW row;
 	bool bret = false;
@@ -3295,11 +3296,21 @@ bool Database::SetStartingItems(PlayerProfile_Struct *cc, int8 si_race, int8 si_
 	cout<< "Loading starting items for: Race: " << (int) si_race << " Class: " << (int) si_class << " onto " << si_name << endl;
 
 	//newage: updated to fix starting items DB
-	if(RunQuery(query, MakeAnyLenString(&query, "SELECT itemid FROM starting_items WHERE (race = %i or race = 0) AND (class = %i or class = 0) ORDER BY id", (int) si_race, (int) si_class), errbuf, &result))
+	// The deity and the city chosen decide which guild sends its letter (StartingItems.h, sql/patches/037).
+	if(RunQuery(query, MakeAnyLenString(&query, "SELECT itemid, deity, city, charges FROM starting_items WHERE (race = %i or race = 0) AND (class = %i or class = 0) ORDER BY id", (int) si_race, (int) si_class), errbuf, &result))
 	{
 		while(row = mysql_fetch_row(result))
 		{
+			if (!StartingItemFits(atoi(row[1]), row[2], cc->deity, cc->current_zone))
+				continue;
+			if (i > kLastPackSlot)
+			{
+				cerr << "No room for starting item " << row[0] << " of " << si_name << endl;
+				continue;
+			}
 			cc->inventory[i] = atoi(row[0]);	
+			if (atoi(row[3]) > 0)
+				cc->invItemProprieties[i].charges = atoi(row[3]);
 			i++;
 		}
 		mysql_free_result(result);

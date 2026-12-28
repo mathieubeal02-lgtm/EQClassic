@@ -39,3 +39,8 @@ add_test(NAME packet_manager COMMAND packet_manager_test)
 # The bot's collision map: ground, walls, A* paths and steering (tools/eqbot/BotMap.h, header only).
 add_executable(botmap_test botmap_test.cpp)
 add_test(NAME botmap COMMAND botmap_test)
+
+# Who gets which starting item (Common/Include/StartingItems.h).
+add_executable(starting_items_test starting_items_test.cpp)
+target_include_directories(starting_items_test PRIVATE ../Common/Include)
+add_test(NAME starting_items COMMAND starting_items_test)
