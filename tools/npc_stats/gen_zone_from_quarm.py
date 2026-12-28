@@ -201,14 +201,18 @@ def main():
             out += values('loottable', ['id', 'name', 'mincash', 'maxcash', 'avgcoin'],
                           [(int(r[0]) + ID_OFFSET, q(r[1]), r[2], r[3], min(int(r[4]), 32767)) for r in
                            rows("SELECT id, name, mincash, maxcash, avgcoin FROM %s.loottable WHERE id IN (%s) ORDER BY id" % (QUARM, lt))])
-            entries_ = rows("SELECT loottable_id, lootdrop_id, multiplier, probability FROM %s.loottable_entries WHERE loottable_id IN (%s) ORDER BY 1, 2" % (QUARM, lt))
+            entries_ = rows("SELECT loottable_id, lootdrop_id, multiplier, probability, mindrop FROM %s.loottable_entries WHERE loottable_id IN (%s) ORDER BY 1, 2" % (QUARM, lt))
             drops = sorted({e[1] for e in entries_}, key=int)
             items = rows("SELECT e.lootdrop_id, e.item_id, e.item_charges, e.equip_item, e.chance FROM %s.lootdrop_entries e "
                          "WHERE e.lootdrop_id IN (%s) AND (e.min_expansion = -1 OR e.min_expansion <= 2) AND (e.max_expansion = -1 OR e.max_expansion >= 2) "
                          "AND e.item_id <= 33000 AND e.item_id IN (SELECT id FROM items_axclassic) ORDER BY 1, 2" % (QUARM, ','.join(drops))) if drops else []
             kept = {i[0] for i in items}
+            # Quarm's chances are percentages (short of 100: nothing), ours are weights and one item always drops: the
+            # sum goes to the probability of the list, unless Quarm asks for at least one item
+            total = {d: sum(float(i[4]) for i in items if i[0] == d) for d in kept}
+            odds = lambda e: int(e[3]) if int(e[4]) else max(1, round(int(e[3]) * min(total[e[1]], 100) / 100))
             out += values('loottable_entries', ['loottable_id', 'lootdrop_id', 'multiplier', 'probability'],
-                          [(int(e[0]) + ID_OFFSET, int(e[1]) + ID_OFFSET, e[2], e[3]) for e in entries_ if e[1] in kept])
+                          [(int(e[0]) + ID_OFFSET, int(e[1]) + ID_OFFSET, e[2], odds(e)) for e in entries_ if e[1] in kept])
             if kept:
                 out += values('lootdrop', ['id', 'name'], [(int(r[0]) + ID_OFFSET, q(r[1])) for r in
                               rows("SELECT id, name FROM %s.lootdrop WHERE id IN (%s) ORDER BY id" % (QUARM, ','.join(sorted(kept, key=int))))])
