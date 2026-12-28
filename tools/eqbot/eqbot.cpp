@@ -644,6 +644,7 @@ namespace
 	}
 
 	std::vector<unsigned char> DecodeProfile(std::vector<unsigned char> d);	// below
+	std::map<int, std::vector<unsigned char> > InventoryItems(const std::vector<unsigned char>& d);	// below: slot -> Item_Struct
 
 	int Play(const std::string& host, const std::string& user, const std::string& pass, const std::string& charname)
 	{
@@ -657,6 +658,17 @@ namespace
 		char gb[96];
 		snprintf(gb, sizeof(gb), "%.0f,%.0f,%.0f", meX, meY, meZ);
 		Step(pp.size() >= 2420, "position", gb);
+		// what the client is given (an item the servers do not know is in the profile and never gets here)
+		std::map<int, std::vector<unsigned char> > carried = InventoryItems(st.inventory);
+		std::string packs;
+		for (std::map<int, std::vector<unsigned char> >::iterator it = carried.begin(); it != carried.end(); ++it)
+		{
+			if (getenv("EQBOT_VERBOSE"))
+				printf("       item %5d  slot %4d  model %-6.6s  %.35s\n", it->second[130] | (it->second[131] << 8), it->first, (const char*)&it->second[95], (const char*)&it->second[0]);
+			if (it->first >= 22 && it->first <= 29)
+				packs += (packs.empty() ? "" : " ") + std::to_string(it->second[130] | (it->second[131] << 8));
+		}
+		Step(true, "packs", packs);
 		if (getenv("EQBOT_STAY"))
 			WatchMobs(z, atoi(getenv("EQBOT_STAY")));
 		// EQBOT_MOVE=<units>: steps that far along x, then drops the link without camping (the zone
