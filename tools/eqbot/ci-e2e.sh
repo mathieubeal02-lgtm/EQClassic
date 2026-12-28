@@ -165,6 +165,23 @@ if ! grep -q 'zone=qeytoqrg action=EnterZone' logs/eqbot-qeynos.log || ! grep -q
   exit 1
 fi
 kill $hills || true
+echo "-- a new character gets one guild letter, that of its city and its god (patch 037)"
+born() {	# <account> <name> <race> <class> <deity> <first zone> <what the packs must hold, item or item x charges>
+  sleep 3
+  EQBOT_RACE=$3 EQBOT_CLASS=$4 EQBOT_DEITY=$5 EQBOT_ZONE=$6 "$EQBOT" create 127.0.0.1 "$1" botpass "$2" > logs/eqbot-create.log || { cat logs/eqbot-create.log; exit 1; }
+  local has
+  has=$(db eqclassic -N -e "SELECT HEX(profile) FROM character_ WHERE name = '$2'" | python3 -c "
+import struct, sys
+p = bytes.fromhex(sys.stdin.read().strip())
+items = [(struct.unpack_from('<H', p, 168 + 2 * k)[0], p[348 + 10 * k + 2]) for k in range(22, 30)]
+print(*('%d%s' % (i, 'x%d' % n if n and i in (9990, 9991) else '') for i, n in items if i not in (0, 0xffff)))")
+  echo "$2 ($3 $4, god $5, $6): $has"
+  [ "$has" = "$7" ] || { echo "expected: $7"; exit 1; }
+}
+born bot_056 Qciletone human   cleric 207 qeynos   "9990x5 9991x5 9999 9993 9985 18715 9979"
+born bot_057 Qcilettwo human   wizard 201 qcat     "9982 9990x5 9991x5 9997 9986 9988 18852"
+born bot_058 Qcilettri human   wizard 396 freportw "9990x5 9991x5 9997 9986 9988 18739 9979"
+born bot_059 Qciletfor halfelf rogue  396 gfaydark "9990x5 9991x5 9997 18784"
 echo "-- a weapon taken back from our corpse hits like a weapon"
 sleep 5
 "$EQBOT" wield 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"

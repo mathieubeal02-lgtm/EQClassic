@@ -20,7 +20,8 @@
 // EQBOT_STAY=<seconds> keeps `play` in the zone and checks the height of moving mobs.
 // EQBOT_MOVE=<units> makes `play` step that far along x, then drop the link without camping.
 // EQBOT_CLASS=warrior|cleric|paladin|ranger|druid|monk|rogue|wizard makes `create` build a human of that class (or, with
-// EQBOT_RACE=halfelf, a half-elf) instead of a troll shaman.
+// EQBOT_RACE=halfelf, a half-elf) instead of a troll shaman; EQBOT_DEITY=201 and EQBOT_ZONE=qcat, another god and another
+// first zone than those of the people of Qeynos.
 // EQBOT_INVITE=Name,Name makes a hunter lead a group (invites them); EQBOT_ROLE=member makes it
 // never pull: it joins whoever invites it, follows, assists, heals (cleric) or nukes (wizard).
 #include <openssl/des.h>
@@ -384,7 +385,7 @@ namespace
 		if (born)
 		{
 			// the template is the profile without its 4-byte checksum: gender at 50, race at 52, class at 54, face at 68, stats
-			// at 119, deity at 4152
+			// at 119, the first zone at 2420, deity at 4152
 			int gender, face;
 			Looks(charname, gender, face);
 			cc[50] = gender;
@@ -392,8 +393,11 @@ namespace
 			cc[54] = klass;
 			cc[68] = face;
 			StartingStats(*FindBotRace(people), *born, &cc[119]);
-			cc[4152] = born->deity & 0xff;
-			cc[4153] = born->deity >> 8;
+			int deity = getenv("EQBOT_DEITY") ? atoi(getenv("EQBOT_DEITY")) : born->deity;
+			cc[4152] = deity & 0xff;
+			cc[4153] = deity >> 8;
+			memset(&cc[2420], 0, 15);
+			strncpy((char*)&cc[2420], getenv("EQBOT_ZONE") ? getenv("EQBOT_ZONE") : "qeynos", 14);
 		}
 		w.Send(kCharacterCreate, cc.data(), cc.size());
 		std::vector<Packet*> others;
