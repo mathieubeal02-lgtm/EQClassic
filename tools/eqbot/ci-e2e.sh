@@ -199,6 +199,14 @@ born bot_059 Qciletfor halfelf rogue  396 gfaydark "9990x5 9991x5 9997 18784" 99
 echo "-- a weapon taken back from our corpse hits like a weapon"
 sleep 5
 "$EQBOT" wield 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR"
+echo "-- items do what they say: a weapon's spell, a worn one, and one per character"
+sleep 5
+place grobb 230 -31 4 "'$CHAR'"
+# dexterity 255 (at 126 in the profile): the weapon's spell goes off twice a minute; and a merchant that sells the weapon
+db eqclassic -e "UPDATE character_ SET profile = INSERT(profile, 127, 1, UNHEX('FF')) WHERE name = '$CHAR';
+                 INSERT INTO merchantlist (merchantid, slot, item, stack) SELECT merchantid, MAX(slot) + 1, 6692, 0 FROM merchantlist WHERE merchantid = 52014 GROUP BY merchantid;"
+EQBOT_SHOP_NPC=Kagbkek "$EQBOT" effects 127.0.0.1 "$LS_USER" "$LS_PASS" "$CHAR" | tee logs/eqbot-effects.log
+grep -q '^\[ OK \] a second one bought' logs/eqbot-effects.log || { echo "the merchant was not tried"; exit 1; }
 echo "-- nobody is in two groups, and a group ended in another zone is ended here too"
 for n in 2 3; do
   db eqclassic -e "INSERT INTO login_accounts (name, password, lsadmin, lsstatus, worldadmin, user_active) VALUES ('$LS_USER$n', SHA1('$LS_PASS'), 0, 0, '0', '1');

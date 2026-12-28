@@ -179,12 +179,6 @@
 //Yeahlight: Total number of custom spells loaded
 #define NUMBER_OF_CUSTOM_SPELLS 1
 
-//Yeahlight: Main hand's proc interval in ms
-#define	MAIN_HAND_PROC_INTERVAL 30000.00f
-
-//Yeahlight: Off hand's proc interval in ms
-#define	OFF_HAND_PROC_INTERVAL 45000.00f
-
 //Yeahlight: Flurry and rampage's proc interval in ms
 #define FLURRY_AND_RAMPAGE_PROC_INTERVAL 6000.00f
 

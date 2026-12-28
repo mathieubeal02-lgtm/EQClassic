@@ -197,6 +197,16 @@ int main()
 	EXPECT_EQ(SpellFormulaDecays(122), true);
 	EXPECT_EQ(SpellFormulaDecays(121), false);
 
+	// effects of weapons: per minute, whatever the speed; the off hand half of it
+	EXPECT_NEAR(ProcChance(0, 60000, 0), 0.25);
+	EXPECT_NEAR(ProcChance(255, 30000, 0), 1.0);
+	EXPECT_NEAR(ProcChance(255, 3000, 0), 0.1);	// 20 swings a minute: 2
+	EXPECT_NEAR(ProcChance(400, 3000, 0), 0.1);
+	EXPECT_NEAR(ProcChance(75, 3000, 0), 0.0382353);
+	EXPECT_NEAR(ProcChance(255, 3000, 50), 0.1);	// it swings one time in two
+	EXPECT_NEAR(ProcChance(255, 3000, 100), 0.05);
+	EXPECT_NEAR(ProcChance(255, 60000, 0), 1.0);
+
 	// merchant prices
 	EXPECT_NEAR(MerchantPriceMultiplier(115, false, false), 1.05);	// the floor
 	EXPECT_NEAR(MerchantPriceMultiplier(200, false, false), 1.05);
