@@ -8,7 +8,10 @@ bots' (`t=<epoch> bot=server zone=<port> action=Anomaly kind=<kind> ...`) to its
   zone_hang   a zone.exe above 90 % of a core for 30 s; winedbg is asked for the busy thread's stack
   zone_log    new lines in the zone logs that say something is wrong: refused casts, wrong packet
               sizes, errors, exceptions
-It never restarts or kills anything. Usage: watchdog.py <out file> [server dir]  (stops on Ctrl-C/TERM)
+  zone_gone   a zone.exe went away. With --restart, and when world still runs, `run-wine.sh zone <port>`
+              starts it again (zone_restarted): without that a living world loses its zones one by one.
+              Three times an hour at most for one port; after that it stays down (zone_given_up)
+It kills nothing. Usage: watchdog.py [--restart] <out file> [server dir]  (stops on Ctrl-C/TERM)
 """
 import glob
 import os
@@ -39,6 +42,17 @@ def zones():
     return out
 
 
+def world_runs():
+    for p in os.listdir('/proc'):
+        if p.isdigit():
+            try:
+                if open('/proc/%s/cmdline' % p, 'rb').read().split(b'\0')[0].endswith(b'world.exe'):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
 def cpu(pid):
     try:
         f = open('/proc/%d/stat' % pid).read().rsplit(')', 1)[1].split()
@@ -52,7 +66,10 @@ def clean(s):
 
 
 class Watchdog:
-    def __init__(self, out, server):
+    def __init__(self, out, server, restart=False):
+        self.restart = restart
+        self.down = {}	# port -> passes since it went away
+        self.restarts = {}	# port -> when we started it again
         self.out = open(out, 'a')
         self.server = server
         self.logs = os.path.join(server, 'logs')
@@ -131,6 +148,7 @@ class Watchdog:
         for pid, port in self.known.items():
             if pid not in now:
                 self.emit(port, 'zone_gone', pid=pid)
+                self.down[port] = 0
         for pid, port in now.items():
             c = cpu(pid)
             prev = self.ticks.get(pid)
@@ -142,12 +160,39 @@ class Watchdog:
             self.ticks[pid] = c
         self.known = now
         self.scan_logs()
+        if self.restart:
+            self.start_again(now)
+
+    def start_again(self, now):
+        """The zones that went away, one pass later: `run-wine.sh stop` takes world with them, and Wine writes its backtrace."""
+        for port in list(self.down):
+            if port in now.values():
+                del self.down[port]
+                continue
+            self.down[port] += 1
+            if self.down[port] < 2:
+                continue
+            del self.down[port]
+            if not world_runs():
+                continue
+            recent = [t for t in self.restarts.get(port, []) if t > time.time() - 3600]
+            if len(recent) >= 3:
+                self.emit(port, 'zone_given_up', restarts=len(recent))
+                continue
+            self.restarts[port] = recent + [time.time()]
+            said = self.run_zone(port)
+            self.offsets.pop(os.path.join(self.logs, 'zone%d.log' % (int(port) - 7000)), None)	# a new file
+            self.emit(port, 'zone_restarted', **({'said': said} if said else {}))
+
+    def run_zone(self, port):
+        r = subprocess.run(['./run-wine.sh', 'zone', port], cwd=self.server, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=30)
+        return r.stdout.strip()
 
 
 def main():
-    out = sys.argv[1]
-    server = sys.argv[2] if len(sys.argv) > 2 else SERVER
-    w = Watchdog(out, server)
+    args = [a for a in sys.argv[1:] if a != '--restart']
+    w = Watchdog(args[0], args[1] if len(args) > 1 else SERVER, '--restart' in sys.argv)
     running = [True]
     signal.signal(signal.SIGTERM, lambda *a: running.__setitem__(0, False))
     try:

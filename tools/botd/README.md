@@ -100,7 +100,8 @@ lines (at most one per kind and bot per minute, with the repeats it stood for):
 `watchdog.py` adds the server's side every 10 s: `zone_crash` (with the first frames of the backtrace
 Wine prints, named from `zone.pdb`), `zone_hang` (a zone above 90 % of a core for 30 s, with a
 `winedbg` stack), `zone_gone`, and `zone_log` (zone log lines about errors, refusals, wrong packet
-sizes). It never restarts or kills anything.
+sizes). With `--restart` (`population.sh` passes it) a zone that went away while world still runs is started again by
+`run-wine.sh zone <port>`, its log kept as `logs/crash-<date>-zoneN.log`: three times an hour at most. It kills nothing.
 
 `bugreport.py <run dir> [--known known-issues.txt]` groups all of it by kind and signature (numbers and
 spawn suffixes left out), ranks by severity and count, keeps three sample lines per group, and writes

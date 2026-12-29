@@ -113,6 +113,7 @@ Zones that print `Entering sleep mode` are healthy: they wait for world to assig
 Each dynamic zone process hosts one zone, and an empty zone stays up for its `zone.shutdowndelay`
 (5 min for most, up to 1 h): with too few processes (5 used to be the default) players get "zone
 unavailable" after visiting a few zones. `run-wine.sh` starts 12 (about 50 MB each under Wine).
+`run-wine.sh zone 7003` starts one of them again after a crash (the bots' watchdog does it by itself).
 Zone UDP ports start at 7000 under Wine: on Linux, ports below 1024 need root, and a zone that cannot
 bind its port logs `NetConnection::Init failed` (the client then gets "That zone is unavailable").
 First successful end-to-end session (2026-09-25): Trilogy client on Windows → login → world →
