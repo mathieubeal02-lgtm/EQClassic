@@ -70,6 +70,49 @@ def main():
     check(many.step_for(bot).key == 'sro', 'ladder: without its equipment but its corpse in another zone: back there')
     bot.worn, bot.strayed = 9, 0
     check(many.step_for(bot).key == 'sro' and many.step_for(bot).town == 'innothule,grobb', 'ladder: equipped, its own camp')
+    # a camp where nobody goes alone: three leave together, for the same time; the others play one step below
+    hard = configparser.ConfigParser()
+    hard.optionxform = str
+    hard.read_string('[world]\nbots = 16\nsession_minutes = 40-120\n[ladder]\ninnothule = 1-10 grobb Ootok\nfeerrott = 11-14 innothule,grobb Ootok 1,2,3 3 - - 3\n')
+    s = world.World(hard, dry=True)
+    p = s.peoples[0]
+    check((p.ladder[1].party_level, p.ladder[1].party_camp, p.ladder[1].together, p.ladder[0].together) == (1, '', 3, 1), 'together: the last word of a step')
+    noon = midnight + 12 * 3600
+    a = p.bots
+    for b in a:
+        b.back_at = noon + 9 * 3600
+    a[0].level, a[0].back_at = 11, noon
+    s.start(a[0], noon)
+    check(a[0].home == 'innothule' and not s.called, 'together: alone, it stays one step below')
+    a[0].proc = None
+    for b in a[:4]:
+        b.level, b.back_at = 11, noon
+    s.start(a[0], noon)
+    check(a[0].home == 'feerrott' and [c[0] for c in s.called] == [a[1], a[2]], 'together: two that have rested are called')
+    s.step(noon + 30)
+    s.step(noon + 60)
+    check([b.home for b in a[:4]] == ['feerrott'] * 3 + [None] and max(b.until for b in a[:3]) - min(b.until for b in a[:3]) < 2, 'together: one login a tick, all until the same time')
+    s.start(a[3], noon + 90)
+    check(a[3].home == 'feerrott' and abs(a[3].until - a[0].until) < 2, 'together: a fourth joins them until they leave')
+    a[2].proc = a[3].proc = None
+    a[3].strayed, a[2].back_at = 1, noon + 9 * 3600
+    check(s.company(a[3], noon + 120)[0].key == 'feerrott', 'together: back from a death, two are there: it goes back')
+    a[1].proc = None
+    a[1].back_at = noon + 9 * 3600
+    check(s.company(a[3], noon + 120)[0].key == 'feerrott', 'together: back from a death, one is enough')
+    a[0].proc = None
+    a[0].back_at = noon + 9 * 3600
+    check(s.company(a[3], noon + 120)[0].key == 'innothule', 'together: back from a death, nobody there: it stays')
+    s = world.World(hard, dry=True)
+    for b in s.bots:
+        b.level = 11 if b.index % 4 else 9
+    now, alone, there = midnight, 0, 0
+    while now < midnight + 48 * 3600:
+        s.step(now)
+        n = sum(b.proc is not None and b.home == 'feerrott' for b in s.bots)
+        there, alone = there + (n > 0), alone + (0 < n < 3)
+        now += s.tick
+    check(there > 2000 and alone < .03 * there, 'together: in two days, somebody there for %d half-minutes, fewer than three of them for %d' % (there, alone))
     # two peoples: each on its own ladder, and some of each online at every hour
     both = configparser.ConfigParser()
     both.optionxform = str
@@ -103,6 +146,8 @@ def main():
     check(len(trolls.bots) == 16 and [b.name for b in qeynos.bots][::11] == ['Botcd', 'Botco'] and len(qeynos.classes) == len(qeynos.bots),
           'example: 16 trolls, and 12 of Qeynos with a class each')
     check(all(world.route(ex.graph, s.zone, t) for p in ex.peoples for s in p.ladder for t in s.town.split(',')), 'example: every camp has a way to its town')
+    check([ex.step_for(trolls.bots[0]).key for trolls.bots[0].level in (10, 11, 12)] == ['innothule', 'feerrott', 'feerrott'] and trolls.ladder[1].together == 3,
+          'example: the trolls go to the Feerrott at level 11, by three')
     b = qeynos.bots[0]
     check([ex.step_for(b).key for b.level in (4, 5, 13)] == ['qeytoqrg', 'qeytoqrg.gnolls', 'qeytoqrg.gnolls'], 'example: the people of Qeynos go to the gnolls at level 5')
     # read_log: a bot that left during a trip to town is in town, with the level of its last zone-in

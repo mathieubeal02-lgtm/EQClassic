@@ -15,23 +15,29 @@ tick_seconds = 30
 timezone = Europe/Paris
 curve = 0.15 0.10 0.10 0.05 0.05 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.40 0.40 0.45 0.50 0.60 0.80 1.00 1.00 0.90 0.60 0.30
 
-# The camps a bot climbs, in order: <zone> = <levels> <town or -> <merchants to try first or -> [camp x,y,z or -] [size of groups] [their camp x,y,z] [their level]
+# The camps a bot climbs, in order: <zone> = <levels> <town or -> <merchants to try first or -> [camp x,y,z or -] [size of groups] [their camp x,y,z or -] [their level or -] [together]
 # (a second camp in the same zone: <zone>.<any name>. The town: next door, or the way there: innothule,grobb.
 # The merchants: separated by commas; the first for food, the others for the weapons, spells and armor it lacks.
 # The camp: what the bot hunts around, up to 800 units from it or to the radius given (260 for the upper floor of
 # a dungeon); without it, where it is bound. The first step has none: it is where the bots
 # that lost their equipment go back to. The size of groups: the bots of that camp invite each other, up to so many.
-# Their camp: a full group, of bots of at least that level, goes there together, and comes back when one is left)
+# Their camp: a full group, of bots of at least that level, goes there together, and comes back when one is left.
+# Together: a camp where one alone dies: so many leave for it at the same time, for the same time. When there are not enough of them
+# to make a company, or to join one, a bot plays that session one camp lower)
 # A mob 4 levels below a bot of level 1 to 12 teaches it nothing: most of what lives in the south of Innothule is
 # level 1 to 3, but there is enough of level 5 and 8 for eight levels, next to Grobb and to where the bots come back.
 # At level 9 the kobold hunters (level 7) of its north are the next prey, for groups: alone, two level 9 bots died there
 # 14 times in an evening and lost experience; three together gain 38,000 an hour each and die once in two hours.
-# Up to level 12 its alligators, zombies and moccasins (8 and 9) still teach something.
+# Up to level 12 its alligators, zombies and moccasins (8 and 9) still teach something: 11,500 an hour at level 11.
+# From level 11 the lizard men of the Feerrott, next door (warriors of level 9, mystics of 10): groups of three gain 91,000 an hour
+# each at levels 11 and 12, 81,000 at 13; six at the same camp 58,000; none died in 16 hours. A shaman of level 11 alone ended its
+# first fight at 9 % of its health and died in the third: they go there together (three), or stay in Innothule.
 # Not the frogloks' camp between the two: three patrols of troll hunters (levels 9 to 15) walk through it all day.
 # Not South Ro yet: the road is safe, but three bots of level 11, with the weapon and the one small heal of level 8, died
 # in minutes, by the orcs (1395,-1263) as by the snakes (601,-998). They need the spells of their level first.
 [ladder]
-innothule = 1-12 grobb Ootok,Barsk,Tokun,Hoart,Jarlok - 3 214,1556,-25 8
+innothule = 1-10 grobb Ootok,Barsk,Tokun,Hoart,Jarlok - 3 214,1556,-25 8
+feerrott = 11-14 innothule,grobb Ootok,Barsk,Tokun,Hoart,Jarlok 157,-964,-10 3 - - 3
 
 # The people of Qeynos: twelve humans and half-elves, by fours who go well together (one who draws the monsters, a healer,
 # two who hit). bot_056 to bot_067, the numbers before them being the spare characters of the trials.
