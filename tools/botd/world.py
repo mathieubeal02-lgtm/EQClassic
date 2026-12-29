@@ -152,7 +152,7 @@ class World:
             os.makedirs(self.logs, exist_ok=True)
             self.out = open(os.path.join(self.logs, 'world.log'), 'a')
             for b in self.bots:
-                self.read_log(b)	# where an earlier run left it
+                b.strayed = int(self.read_log(b))	# where an earlier run left it
 
     def say(self, now, action, **kv):
         line = 't=%.0f bot=world zone=- action=%s %s' % (now, action, ' '.join('%s=%s' % i for i in kv.items()))
@@ -165,11 +165,11 @@ class World:
 
     def read_log(self, bot):
         """The zone and level of the bot's last zone-in, from its log; the zone it walked to since, if any (asked
-        to leave during a trip to town, it stays there)."""
+        to leave during a trip to town, it stays there). True when it last woke up from a death in another zone than its camp's."""
         try:
             text = open(os.path.join(self.logs, bot.name + '.log'), errors='replace').read()
         except OSError:
-            return
+            return False
         m = re.findall(r'bot=\S+ zone=(\S+) action=EnterZone .*?level=(\d+)', text)
         if m:
             bot.zone, bot.level = m[-1][0], int(m[-1][1])
@@ -179,6 +179,8 @@ class World:
         w = re.findall(r'action=Worn count=(\d+)', text)
         if w:
             bot.worn = int(w[-1])
+        e = re.findall(r'action=(Elsewhere|Worn) ', text)
+        return bool(e) and e[-1] == 'Elsewhere'
 
     def step_for(self, bot):
         """The ladder step the bot should hunt in: the first whose top level it has not passed. The one it hunts in
@@ -203,24 +205,34 @@ class World:
         return int(round(len(people.bots) * self.curve[time.localtime(now).tm_hour]))
 
     def company(self, bot, now):
-        """Where this bot goes now, and until when. A step for a company (together): with those who hunt there, until they leave;
-        or with bots that have rested, called now; else its place is one step below. A bot back from a death there needs only one
-        other: its corpse waits."""
+        """Where this bot goes now, and until when. A step for companies (together): the place left in one that hunts there, until it
+        leaves; or a new one, with bots that have rested, called now; else its place is one step below. Never one more than a full
+        company: the group has no place for it, it would hunt alone. Back from a death there it needs only one other."""
         step, until = self.step_for(bot), now + random.randint(*self.session) * 60
         if step.together < 2:
             return step, until
-        there = [b for b in bot.people.bots if b.proc is not None and b.home == step.key and b.until - now >= 20 * 60]
-        there += [c[0] for c in self.called if c[1] is step]
-        if len(there) >= (1 if bot.strayed else step.together - 1):
-            return step, max(b.until for b in there)
+        there = [b for b in bot.people.bots if b is not bot and b.proc is not None and b.home == step.key and b.until - now >= 20 * 60]
+        there += [c[0] for c in self.called if c[1] is step and c[0] is not bot]
+        companies = []	# those who leave at the same time
+        for b in sorted(there, key=lambda b: b.until):
+            if companies and b.until - companies[-1][0].until < 300:
+                companies[-1].append(b)
+            else:
+                companies.append([b])
         rested = [b for b in bot.people.bots if b is not bot and b.proc is None and b not in there and now >= b.back_at and self.step_for(b) is step]
-        rested = sorted(rested, key=lambda b: (b.back_at, b.index))[:step.together - 1 - len(there)]
-        if len(there) + len(rested) >= step.together - 1:
-            until = max([until] + [b.until for b in there])
-            for b in rested:
-                b.until = until
-            self.called += [(b, step, until) for b in rested]
-            return step, until
+        rested.sort(key=lambda b: (b.back_at, b.index))
+        for c in sorted(companies, key=len, reverse=True) + [[]]:
+            missing = step.together - 1 - len(c)	# besides this one
+            if missing < 0:
+                continue
+            if bot.strayed and c:
+                missing = 0
+            if missing <= len(rested):
+                until = c[0].until if c else until
+                for b in rested[:missing]:
+                    b.until = until
+                    self.called.append((b, step, until))
+                return step, until
         ladder = bot.people.ladder
         return ladder[max(0, ladder.index(step) - 1)], until
 
@@ -292,7 +304,13 @@ class World:
                 return sum(b.proc is not None for b in self.bots), self.wanted(now)
         lacking = []
         for p in self.peoples:
-            online = sum(b.proc is not None for b in p.bots)
+            # back from a death in another zone: its place is kept, and it goes before all others, to its corpse and its company
+            back = [b for b in p.bots if b.proc is None and 0 < b.strayed <= 3]
+            ready = [b for b in back if now >= b.back_at]
+            if ready:
+                self.start(min(ready, key=lambda b: (b.back_at, b.index)), now)
+                return sum(b.proc is not None for b in self.bots), self.wanted(now)
+            online = sum(b.proc is not None for b in p.bots) + len(back)
             if online < self.wanted(now, p):
                 lacking.append((online / self.wanted(now, p), p))
         if lacking:

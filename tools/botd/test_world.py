@@ -93,7 +93,12 @@ def main():
     s.step(noon + 60)
     check([b.home for b in a[:4]] == ['feerrott'] * 3 + [None] and max(b.until for b in a[:3]) - min(b.until for b in a[:3]) < 2, 'together: one login a tick, all until the same time')
     s.start(a[3], noon + 90)
-    check(a[3].home == 'feerrott' and abs(a[3].until - a[0].until) < 2, 'together: a fourth joins them until they leave')
+    check(a[3].home == 'innothule', 'together: a fourth would be alone, it stays one step below')
+    a[3].proc = a[1].proc = None
+    a[1].back_at = noon + 9 * 3600
+    s.start(a[3], noon + 90)
+    check(a[3].home == 'feerrott' and abs(a[3].until - a[0].until) < 2, 'together: it takes the place of one that left, until they leave')
+    a[1].proc = True
     a[2].proc = a[3].proc = None
     a[3].strayed, a[2].back_at = 1, noon + 9 * 3600
     check(s.company(a[3], noon + 120)[0].key == 'feerrott', 'together: back from a death, two are there: it goes back')
@@ -110,9 +115,21 @@ def main():
     while now < midnight + 48 * 3600:
         s.step(now)
         n = sum(b.proc is not None and b.home == 'feerrott' for b in s.bots)
-        there, alone = there + (n > 0), alone + (0 < n < 3)
+        there, alone = there + (n > 0), alone + (n % 3 > 0)
         now += s.tick
-    check(there > 2000 and alone < .03 * there, 'together: in two days, somebody there for %d half-minutes, fewer than three of them for %d' % (there, alone))
+    check(there > 2000 and alone < .03 * there, 'together: in two days, somebody there for %d half-minutes, not by threes for %d' % (there, alone))
+    # back from a death in another zone: before the others, and nobody takes its place meanwhile
+    s = world.World(hard, dry=True)
+    s.step(noon)
+    s.step(noon + 30)
+    while sum(b.proc is not None for b in s.bots) < s.wanted(noon):
+        s.step(noon + 60)
+    dead = next(b for b in s.bots if b.proc is not None)
+    dead.proc, dead.strayed, dead.back_at = None, 1, noon + 120
+    s.step(noon + 90)
+    check(dead.proc is None and sum(b.proc is not None for b in s.bots) == s.wanted(noon) - 1, 'strayed: its place is kept')
+    s.step(noon + 120)
+    check(dead.proc is not None, 'strayed: back in a minute, before those who never played')
     # two peoples: each on its own ladder, and some of each online at every hour
     both = configparser.ConfigParser()
     both.optionxform = str
@@ -167,6 +184,12 @@ def main():
             f.write('t=4 bot=Botaa zone=innothule action=Worn count=9 camp=1,2,3\nt=5 bot=Botaa zone=innothule action=Worn count=2 camp=1,2,3\n')
         w.read_log(bot)
         check(bot.worn == 2, 'read_log: its equipment at the last zone-in')
+        with open(os.path.join(d, 'Botaa.log'), 'a') as f:
+            f.write('t=6 bot=Botaa zone=innothule action=Elsewhere camp=feerrott\n')
+        check(w.read_log(bot) is True, 'read_log: it woke up away from its camp')
+        with open(os.path.join(d, 'Botaa.log'), 'a') as f:
+            f.write('t=7 bot=Botaa zone=feerrott action=Worn count=9 camp=1,2,3\n')
+        check(w.read_log(bot) is False, 'read_log: and went back')
     # send_home: the bots playing are asked to leave, and one that does not is made to
     with tempfile.TemporaryDirectory() as d:
         for name, on_term in (('polite', 'exit 0'), ('deaf', '')):
