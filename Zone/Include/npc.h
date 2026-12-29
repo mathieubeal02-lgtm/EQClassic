@@ -1,6 +1,7 @@
 #ifndef NPC_H
 #define NPC_H
 
+#include <string>
 #include <vector>
 #include "database.h"
 #include "mob.h"
@@ -88,8 +89,8 @@ public:
 
 	void	SetFactionID(int32 newfactionid) { faction_id=newfactionid; }
 	int32   GetSpawnGroupId()       { return respawn2->GetSpawnGroupId(); } // maalanar: added for updating and deleting spawn info in spawn2
-	void    SetFeignMemory(const char* num) {feign_memory = num;}
-	inline const char*    GetFeignMemory()	{ return feign_memory; }
+	void    SetFeignMemory(const char* name) {feign_memory = name;}
+	inline const char*    GetFeignMemory()	{ return feign_memory.c_str(); }
 	inline bool	CheckAggro(Mob* other) {return hate_list.IsOnHateList(other);}
 	void	FaceGuardSpot();
 
@@ -122,7 +123,7 @@ public:
 
 	bool	GetOnRoamPath() {return onRoamPath;}
 
-	const char*	GetLeashMemory() {return leashMemory;}
+	const char*	GetLeashMemory() {return leashMemory.c_str();}
 	void	SetLeashMemory(const char* victim) {leashMemory = victim;}
 
 	bool	CombatPush(Mob* attacker);
@@ -287,7 +288,7 @@ protected:
 	float   org_x, org_y, org_z, org_heading;
 	Timer*  stunned_timer;
 	bool	stunned;
-	const char*	feign_memory;
+	std::string	feign_memory;	// the name of who feigned death, "0" for nobody: a copy, the client may leave the zone
 	Timer*	forget_timer;
 	int8	forgetchance;
 
@@ -348,7 +349,7 @@ protected:
 	bool	nodeFocused;
 	Timer*	nodeFocused_timer;
 
-	const char* leashMemory;
+	std::string	leashMemory;	// the name of who got away, "0" for nobody: a copy too (a pointer into the client crashed the zone)
 	Timer*	leash_timer;
 
 	int32	myMinDmg;

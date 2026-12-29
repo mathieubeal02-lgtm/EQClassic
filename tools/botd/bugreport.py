@@ -23,6 +23,8 @@ KINDS = {
     'zone_hang':        (1, 'A zone process spins at full CPU', ['stack']),
     'list_cycle':       (1, 'The entity list turned into a loop (the zone would have hung)', []),
     'zone_gone':        (2, 'A zone process went away', []),
+    'zone_restarted':   (3, 'The watchdog started a zone process again', []),
+    'zone_given_up':    (1, 'A zone process keeps going away: the watchdog left it down', []),
     'no_profile':       (1, 'A zone took a player in and never sent its profile', []),
     'bad_spawn':        (2, 'A spawn the client cannot make sense of', ['why', 'spawn']),
     'exp_missing':      (2, 'A kill that should give experience gave none', ['grouped']),

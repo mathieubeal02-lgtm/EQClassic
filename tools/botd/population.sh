@@ -78,7 +78,7 @@ run() {
   if ! curl -s "127.0.0.1:${CHATD_PORT:-7780}/health" > /dev/null; then
     python3 chatd.py bots.ini >> "$LOGS/chatd.out" 2>&1 & chat=$!
   fi
-  python3 watchdog.py "$LOGS/watchdog.log" > /dev/null 2>&1 & dog=$!
+  python3 watchdog.py --restart "$LOGS/watchdog.log" > /dev/null 2>&1 & dog=$!
   while [ -z "$stopping" ]; do
     python3 world.py "$INI" >> "$LOGS/world.out" 2>&1 & world=$!
     echo "$(date '+%F %T') world.py, pid $world"
