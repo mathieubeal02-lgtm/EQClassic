@@ -171,10 +171,11 @@ inline bool PairJoins(int size, int wanted, const std::string& me, const std::st
 }
 
 // The highest level a bot takes on alone. From level 6, two below: at level 8 it lost both its fights with level 8 giant
-// moccasins and most of those with level 7 kobolds; at level 9 it wins against the kobolds. One below with a spell that hits.
+// moccasins and most of those with level 7 kobolds; at level 9 it wins against the kobolds. One below with a spell that hits,
+// until level 10: at level 11 it won eight of nine fights with level 9 lizardmen, and lost all three with level 10 ones.
 inline int SoloMax(int myLevel, bool nukes = false)
 {
-	return myLevel <= 5 ? myLevel : myLevel - (nukes ? 1 : 2);
+	return myLevel <= 5 ? myLevel : myLevel - (nukes && myLevel < 11 ? 1 : 2);
 }
 
 // Does a bot have its equipment? One that lost nothing wears 12 to 15 things from level 5 on; a beginner has a weapon and its
