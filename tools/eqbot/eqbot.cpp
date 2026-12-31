@@ -2963,7 +2963,7 @@ namespace
 			const SpawnInfo& si = spawns[i];
 			CheckSpawn(charname, st.zone, si);
 			if (si.npc == 1)
-				mobs[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
+				(mobs[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true }).cls = si.cls;
 			else if (si.name.compare(0, charname.size() + 2, charname + "'s") == 0 && !hs.emptiedCorpses.count(si.name))
 			{
 				int holds = CorpseHolds(st.zone, si.x, si.y);
@@ -3315,6 +3315,16 @@ namespace
 			}
 			return who;
 		};
+		// is one of us, in health, that close?
+		auto botNear = [&](float reach) {
+			for (std::map<int, Mobile>::iterator it = players.begin(); it != players.end(); ++it)
+			{
+				const Mobile& p = it->second;
+				if (it->first != st.myId && p.alive && p.hp >= 50 && IsBotName(p.name) && fabsf(p.x - meX) < reach && fabsf(p.y - meY) < reach)
+					return true;
+			}
+			return false;
+		};
 		// a bot close to that mob, in health, that would come and help against it
 		auto matesNear = [&](int id) {
 			int n = 0;
@@ -3515,6 +3525,13 @@ namespace
 					attack(false);
 					setState(Flee, "to the others, without equipment");
 				}
+				// one that heals itself, and nobody of us near: lost alone (SoloMax), won with them
+				else if (joins && myLevel >= 11 && Heals(mobs[from].cls) && mobs[from].level > SoloMax(myLevel, true, true) && !botNear(150) &&
+				         (fleeTo = helperFor(from)) != 0 && fledFrom.insert(from).second)
+				{
+					attack(false);
+					setState(Flee, "to the others, it heals itself");
+				}
 				else
 					setState(Approach, "attacked");
 			}
@@ -3606,6 +3623,7 @@ namespace
 								continue;
 							}
 							mobs[si.id] = Mobile{ si.name, si.level, si.x, si.y, si.z, 100, true };
+							mobs[si.id].cls = si.cls;
 							players.erase(si.id);
 							skip.erase(si.id);
 							faction.erase(si.id);
@@ -4533,8 +4551,9 @@ namespace
 					// hurt: someone's fight. We help bots with one of our level (or one above), as long as they are not enough
 					bool team = !member && alone && TeamPrey(myLevel, m.level);
 					int on = m.hp < 100 ? fightersOn(it->first) : 0;
-					int mates = alone && m.hp >= 100 && m.level > SoloMax(myLevel, nuke != 0) && m.level <= maxPrey + 1 ? matesNear(it->first) : 0;
-					if (alone && m.hp >= 100 && m.level > SoloMax(myLevel, nuke != 0) && !mates)
+					int solo = SoloMax(myLevel, nuke != 0, Heals(m.cls));
+					int mates = alone && m.hp >= 100 && m.level > solo && m.level <= maxPrey + 1 ? matesNear(it->first) : 0;
+					if (alone && m.hp >= 100 && m.level > solo && !mates)
 						continue;
 					// (three of us take on one of a level above: the giant moccasins where nobody is over level 7)
 					if (m.level > maxPrey + (on || mates > 1 ? 1 : 0) || (m.hp < 100 && (!team || on < 1 || on >= kFighters)))
