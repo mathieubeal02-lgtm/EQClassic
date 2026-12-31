@@ -63,3 +63,10 @@ are in the data but not cast.
 `gen_ground_spawns.py <number>` writes patch 027: Quarm's ground spawns for our zones and items, up to
 Velious. The zone (`Object`, Zone/Source/object.cpp) puts each back `respawn_seconds` after it was taken,
 somewhere in its box when it has one.
+
+## Items the servers do not know
+
+The servers load what `items` lists; the loot and merchant lists are of 2008 and name others. `gen_unknown_items.py` writes
+patch 042: it sorts, by Quarm, those that a monster or a merchant who spawns carries into later than Velious (rows taken out, odds of
+the rest of the list kept), of the period (added to `items`) and unsure (55, left alone). It must read the tables as they were
+before the patch.
