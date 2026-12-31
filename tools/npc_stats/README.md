@@ -70,3 +70,13 @@ The servers load what `items` lists; the loot and merchant lists are of 2008 and
 patch 042: it sorts, by Quarm, those that a monster or a merchant who spawns carries into later than Velious (rows taken out, odds of
 the rest of the list kept), of the period (added to `items`) and unsure (55, left alone). It must read the tables as they were
 before the patch.
+
+## Items of the same name
+
+The same lists were made from item names: a monster got every item that bears the name of what it gives. `gen_same_name_items.py`
+writes patch 043: it keeps the one that the same monster gives in Quarm, else the one that the world uses there by far (80 lists left
+alone), and gives it the weight of the others. Those that nobody would give any more go to their owner, when it spawns here. It runs
+after 042 and must read the tables as they were before 043.
+
+The quests have the same trouble: `soltemple/Vira.pl` of the PEQ pack asks for the guides' broom (27172, on no monster) where the
+broom of the skeletons of Najena is 16544 (its neighbours in the quest are 16538 to 16547). Correct it in `quests/` of the server.

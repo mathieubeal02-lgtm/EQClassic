@@ -12,32 +12,12 @@ the others more frequent. The probability of the list goes down by the share of 
 Reads the tables as they were before the patch. Usage: gen_unknown_items.py > ../../sql/patches/042_unknown_items.sql
 """
 import collections
-import subprocess
 import sys
+
+from gen_common import lines, quote, rows
 
 NEWS = {18239, 18251, 18257, 18258, 18259, 18273, 18274, 18275, 18277}
 NEWS_SELLERS = {'Lindie_Rains'}
-
-
-def rows(sql, db='eqclassic'):
-    out = subprocess.run(['mysql', '--skip-ssl', '-ueqc', '-peqc', '-N', '--default-character-set=utf8mb4', db, '-e', sql],
-                         capture_output=True, check=True).stdout.decode('utf8', 'replace')
-    return [line.split('\t') for line in out.split('\n') if line]
-
-
-def lines(values, width=150):
-    out, line = [], ' '
-    for n, v in enumerate(values):
-        t = ' %s%s' % (v, ',' if n < len(values) - 1 else '')
-        if len(line) + len(t) > width:
-            out.append(line)
-            line = ' '
-        line += t
-    return '\n'.join(out + [line])
-
-
-def quote(s):
-    return "'" + s.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
 known = {int(r[0]) for r in rows("SELECT id FROM items")}
