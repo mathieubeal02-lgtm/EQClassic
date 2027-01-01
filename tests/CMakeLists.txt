@@ -44,3 +44,7 @@ add_test(NAME botmap COMMAND botmap_test)
 add_executable(starting_items_test starting_items_test.cpp)
 target_include_directories(starting_items_test PRIVATE ../Common/Include)
 add_test(NAME starting_items COMMAND starting_items_test)
+
+# What a monster carries when it spawns: items and coin (Zone/Include/LootRolls.h, header only).
+add_executable(loot_test loot_test.cpp)
+add_test(NAME loot COMMAND loot_test)

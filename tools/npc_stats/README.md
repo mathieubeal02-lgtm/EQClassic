@@ -80,3 +80,12 @@ after 042 and must read the tables as they were before 043.
 
 The quests have the same trouble: `soltemple/Vira.pl` of the PEQ pack asks for the guides' broom (27172, on no monster) where the
 broom of the skeletons of Najena is 16544 (its neighbours in the quest are 16538 to 16547). Correct it in `quests/` of the server.
+
+## What monsters give, and how often
+
+The odds of the loot tables of 2008 come from a formula. `gen_monster_loot.py` writes patch 044: each of our NPCs, matched with Quarm's by
+zone, name and level, gets their loot table as it is there, cut to Velious and to the items the servers know; what nobody would give any
+more stays with those who gave it, unless it is later than Velious. How a list is rolled (`droplimit`, `mindrop`, `multiplier`) is in
+`Zone/Include/LootRolls.h`, tested by `tests/loot_test.cpp`; the default of the new columns is what the server did before. It runs after
+043, must read the tables as they were before 044, and reads the quests too (`QUESTS`), for the items they ask for.
+In game, `#lootchance` tells the odds of the targeted monster.
