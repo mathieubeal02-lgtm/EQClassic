@@ -206,6 +206,9 @@
     <ClInclude Include="Include\hate_list.h">
       <Filter>Zone Headers</Filter>
     </ClInclude>
+    <ClInclude Include="Include\LootRolls.h">
+      <Filter>Zone Headers</Filter>
+    </ClInclude>
     <ClInclude Include="Include\loottable.h">
       <Filter>Zone Headers</Filter>
     </ClInclude>

@@ -382,7 +382,7 @@ public:
 	void	GetZoneCFG(int16 zoneID, uint8* sky, int8* fog_red, int8* fog_green, int8* fog_blue, float* fog_minclip, float* fog_maxclip, float* minclip, float* maxclip, int8* ztype, float* safe_x, float* safe_y, float* safe_z, float* underworld);
 
 protected:
-	void	AddLootDropToNPC(int32 lootdrop_id, ItemList* itemlist, int8 EquipmentList[], int32 EquipmentColorList[]);
+	void	AddLootDropToNPC(int32 lootdrop_id, int passes, int droplimit, int mindrop, ItemList* itemlist, int8 EquipmentList[], int32 EquipmentColorList[]);
 	
 private:
 	bool	ClearAuthentication(int32 account_id);
