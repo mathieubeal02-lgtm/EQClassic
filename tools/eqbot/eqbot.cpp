@@ -1592,6 +1592,27 @@ namespace
 				: again ? "died twice" : alive ? "one death, the zone still answers" : "the zone no longer answers");
 		};
 
+		// A creature the zone does not hold comes when it is called, as quests do (GetNPCType reads it then): Sir Ariam, level 1, of Befallen.
+		{
+			auto called = [&]() {
+				for (size_t i = 0; i < spawns.size(); i++)
+					if (spawns[i].name.find("Sir_Ariam") != std::string::npos)
+						return spawns[i].id;
+				return 0; };
+			Say(z, charname, "#npctypespawn 36091");
+			got = Collect(z, 5000, [&](const std::vector<Packet*>&) { return called() != 0; });
+			Step(called() != 0 || st.zone == "befallen", "a creature from afar", called() ? "came" : "did not come: " + LastTexts(got));
+			DeleteAll(got);
+			if (called())
+			{
+				uint16_t aim[2] = { (uint16_t)called(), 0 };
+				z.Send(kClientTarget, aim, sizeof(aim));
+				z.Poll(300);
+				Say(z, charname, "#kill");
+				z.Poll(1000);
+			}
+		}
+
 		// A quest NPC answers a hail (the zone's Perl quests work).
 		const char* hailName = getenv("EQBOT_HAIL") ? getenv("EQBOT_HAIL") : "Brohan_Ironforge";
 		if (strcmp(hailName, "-") == 0)
@@ -1801,8 +1822,9 @@ namespace
 		// and the weapon burns what it hits
 		int blows = 0, burns = 0;
 		std::string said;
-		int prey = HitDummy(z, charname, spawns, "Effecttest", 300000, said, [&](const std::vector<Packet*>& g, int dummy) {
-			blows = burns = 0;
+		// (about one blow in twenty sets it off and lands: five minutes, fifty blows, had it fail one run in fourteen; "resisted" is off too)
+		int prey = HitDummy(z, charname, spawns, "Effecttest", 600000, said, [&](const std::vector<Packet*>& g, int dummy) {
+			blows = 0; burns = HasText(g, "resisted your Burn spell") ? 1 : 0;
 			for (size_t i = 0; i < g.size(); i++)
 				if (IsBlow(g[i], st.myId, dummy))
 					{ if ((g[i]->pBuffer[10] | (g[i]->pBuffer[11] << 8)) == things[1].spell) burns++; else blows++; }
