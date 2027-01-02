@@ -1296,28 +1296,18 @@ void PerlembParser::ExCommands(string o_command, string parms, int argnums, int3
 		quest_manager.me(parms.c_str());
 //end Myra
 	}
-	else if (!strcmp(command,"spawn") || !strcmp(command,"spawn2")) 
+	else if (!strcmp(command,"spawn") || !strcmp(command,"spawn2") || !strcmp(command,"unique_spawn"))
 	{
-		
-		float hdng;
-		if (!strcmp(command,"spawn")) 
-		{
-			hdng=mob->CastToClient()->GetHeading();
-		}
+		// The heading is the seventh argument. Without it the newcomer looks where the player looks, or where this NPC looks
+		// when no player is there: a signal or a timer has none, and a guard's kill gives an NPC (the cast threw, and left the
+		// dead NPC standing and the zone deaf).
+		float hdng = argnums > 6 ? atof(arglist[6]) : (mob && mob->IsClient() ? mob : other)->GetHeading();
+		if (!strcmp(command,"unique_spawn"))
+			quest_manager.unique_spawn(atoi(arglist[0]), atoi(arglist[1]), 0,
+				atof(arglist[3]), atof(arglist[4]), atof(arglist[5]), hdng);
 		else
-		{
-			hdng=atof(arglist[6]);
-		}
-		quest_manager.spawn2(atoi(arglist[0]), atoi(arglist[1]), 0,
-			atof(arglist[3]), atof(arglist[4]), atof(arglist[5]), hdng);
-	}
-	else if (!strcmp(command,"unique_spawn")) 
-	{
-		
-		float hdng;
-		hdng=mob->CastToClient()->GetHeading();
-		quest_manager.unique_spawn(atoi(arglist[0]), atoi(arglist[1]), 0,
-			atof(arglist[3]), atof(arglist[4]), atof(arglist[5]), hdng);
+			quest_manager.spawn2(atoi(arglist[0]), atoi(arglist[1]), 0,
+				atof(arglist[3]), atof(arglist[4]), atof(arglist[5]), hdng);
 	}
 	else if (!strcmp(command,"echo")) {
 		quest_manager.echo((MessageFormat)atoi(arglist[0]), parms.c_str());
