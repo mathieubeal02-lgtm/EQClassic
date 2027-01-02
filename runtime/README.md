@@ -14,7 +14,7 @@ executables. Copy manually if you use the legacy `.sln` build.
 | `spellResistMods.txt` | zone (`SpellsHandler.cpp`) | `spell_id resist_modifier` per line. |
 | `eqtime.cfg` | world | Persisted in-game clock. |
 | `plugin.pl`, `commands.pl`, `quests/plugins/*.pl` | zone (embedded Perl, `embperl.cpp`) | `plugin.pl` and `commands.pl` are loaded from the working directory, plugins from `quests/plugins/`. |
-| `quests/` | zone | Put the PEQ quest pack here: `quests/<zone>/<npcid>.pl`, `quests/<zone>/player.pl`, `quests/items/`. Not in git (external download); only `quests/plugins/` is provided. |
+| `quests/` | zone | Put the PEQ quest pack here: `quests/<zone>/<npcid>.pl`, `quests/<zone>/player.pl`, `quests/items/`. Not in git (external download); only `quests/plugins/` and the scripts we wrote or corrected (`quests/<zone>/`) are provided: copy them over the pack. |
 | `Maps/Maps/*.map` | zone (`Map.cpp`) | Collision/LOS maps from the EQEmu map pack. **NPCs do not spawn without them.** Not in git. |
 | `Maps/3DGraphs/`, `Graphs/`, `Grids/`, `ZoneLines/` | zone | Pathing/zone-line data, generated in game (`#` commands) or shipped by the community. Empty here. |
 | `Maps/Nodes/`, `Maps/Paths/` | zone (`zone.cpp`) | NPC roaming nodes/paths (`<zone>Nodes.txt`, `<zone>Paths.txt`). Only gfaydark is provided. |
