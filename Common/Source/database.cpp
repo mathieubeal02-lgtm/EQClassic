@@ -2501,6 +2501,87 @@ int32 Database::LoadAxclassicItems(ItemStoreFn store, void* ctx)
 	return count;
 }
 
+// The columns of npc_types_without, in the order ReadNPCType expects.
+#define NPC_TYPE_COLUMNS "npc_types_without.id,name,level,race,class,hp,gender,texture,helmtexture,size,runspeed," \
+	"loottable_id, merchant_id, bodytype, mindmg, maxdmg, MR, CR, DR, FR, PR, AC, STR, STA, DEX, AGI, _INT, WIS, CHA, npcspecialattks, attack_speed, d_meele_texture1, d_meele_texture2, hp_regen_rate, see_invis, see_invis_undead, npc_types_without.spawn_limit, npc_types_without.ATK, npc_types_without.Accuracy, npc_types_without.avoidance"
+
+static NPCType* ReadNPCType(MYSQL_ROW row)
+{
+	NPCType* type = new NPCType;
+	memset(type, 0, sizeof(NPCType));
+	strncpy(type->name, row[1], 30);
+	type->npc_id = atoi(row[0]); // rembrant, Dec. 2
+	type->level = atoi(row[2]);
+	type->race = atoi(row[3]);
+	type->class_ = atoi(row[4]);
+	//Yeahlight: Various DB class fixes
+	if(atoi(row[4]) >= 20)
+	{
+		//Database says 41 is merchant class, but we use 32.
+		if(atoi(row[4]) == 41)
+		{
+			type->class_ = 32;
+		}
+		//Yeahlight: Incorrect banker class
+		else if(atoi(row[4]) == 40)
+		{
+			type->class_ = 16;
+		}
+		//Yeahlight: Incorrect GM trainer class
+		else
+		{
+			type->class_ = atoi(row[4]) - 3;
+		}
+	}
+	else
+	{
+		type->class_ = atoi(row[4]);
+	}
+	type->cur_hp = atoi(row[5]);
+	type->max_hp = atoi(row[5]);
+	type->gender = atoi(row[6]);
+	type->texture = atoi(row[7]);
+	type->helmtexture = atoi(row[8]);
+	type->size = atof(row[9]);
+	type->runspeed = atof(row[10])/0.64;
+	type->walkspeed = atof(row[10]);
+	type->loottable_id = atoi(row[11]);
+	type->merchanttype = atoi(row[12]);
+	type->body_type = (TBodyType)atoi(row[13]);
+	type->min_dmg = atoi(row[14]);
+	type->max_dmg = atoi(row[15]);
+	type->MR = atoi(row[16]);
+	type->CR = atoi(row[17]);
+	type->DR = atoi(row[18]);
+	type->FR = atoi(row[19]);
+	type->PR = atoi(row[20]);
+	type->AC = atoi(row[21]);
+	type->STR = atoi(row[22]);
+	type->STA = atoi(row[23]);
+	type->DEX = atoi(row[24]);
+	type->AGI = atoi(row[25]);
+	type->INT = atoi(row[26]);
+	type->WIS = atoi(row[27]);
+	type->CHA = atoi(row[28]);
+	strcpy(type->special_attacks, row[29]);
+	type->attack_speed = atoi(row[30]);
+	type->main_hand_texture = atoi(row[31]);
+	type->off_hand_texture = atoi(row[32]);
+	type->hp_regen_rate = atoi(row[33]);
+	type->passiveSeeInvis = atoi(row[34]);
+	type->passiveSeeInvisToUndead = atoi(row[35]);
+	type->spawn_limit = atoi(row[36]);
+	type->db_ATK = atoi(row[37]);
+	type->accuracy = atoi(row[38]);
+	type->avoidance = atoi(row[39]);
+
+	//Database has wrong race type for skelectons (they show as human w/o this fix).
+	if(atoi(row[3]) == 367){
+		type->race = 60;
+	}
+	return type;
+}
+
 bool Database::LoadNPCTypes(char* zone_name) {
 	char errbuf[MYSQL_ERRMSG_SIZE];
     char *query = 0;
@@ -2525,87 +2606,15 @@ bool Database::LoadNPCTypes(char* zone_name) {
 
 			//MakeAnyLenString(&query, "SELECT id,name,level,race,class,hp,gender,texture,helmtexture,size,loottable_id, merchant_id FROM npc_types");//WHERE zone='%s'", zone_name
 			//This new way will only load the NPCS that are inside the current zone.
-			MakeAnyLenString(&query, "SELECT npc_types_without.id,name,level,race,class,hp,gender,texture,helmtexture,size,runspeed,\
-									 loottable_id, merchant_id, bodytype, mindmg, maxdmg, MR, CR, DR, FR, PR, AC, STR, STA, DEX, AGI, _INT, WIS, CHA, npcspecialattks, attack_speed, d_meele_texture1, d_meele_texture2, hp_regen_rate, see_invis, see_invis_undead, npc_types_without.spawn_limit, npc_types_without.ATK, npc_types_without.Accuracy, npc_types_without.avoidance FROM npc_types_without inner join spawnentry on \
-									 npc_types_without.id = spawnentry.npcID inner join spawn2 on \
-									 spawn2.spawngroupID=spawnentry.spawngroupID where spawn2.zone='%s'", zone_name);
+			MakeAnyLenString(&query, "SELECT " NPC_TYPE_COLUMNS " FROM npc_types_without inner join spawnentry on "
+				"npc_types_without.id = spawnentry.npcID inner join spawn2 on "
+				"spawn2.spawngroupID=spawnentry.spawngroupID where spawn2.zone='%s'", zone_name);
 			if (RunQuery(query, strlen(query), errbuf, &result))
 			{
 				safe_delete(query);
 				while(row = mysql_fetch_row(result))
 				{
-					npc_type_array[atoi(row[0])] = new NPCType;
-					memset(npc_type_array[atoi(row[0])], 0, sizeof(NPCType));
-					strncpy(npc_type_array[atoi(row[0])]->name, row[1], 30);
-					npc_type_array[atoi(row[0])]->npc_id = atoi(row[0]); // rembrant, Dec. 2
-					npc_type_array[atoi(row[0])]->level = atoi(row[2]);
-					npc_type_array[atoi(row[0])]->race = atoi(row[3]);
-					npc_type_array[atoi(row[0])]->class_ = atoi(row[4]);
-					//Yeahlight: Various DB class fixes
-					if(atoi(row[4]) >= 20)
-					{
-						//Database says 41 is merchant class, but we use 32.
-						if(atoi(row[4]) == 41)
-						{
-							npc_type_array[atoi(row[0])]->class_ = 32;
-						}
-						//Yeahlight: Incorrect banker class
-						else if(atoi(row[4]) == 40)
-						{
-							npc_type_array[atoi(row[0])]->class_ = 16;
-						}
-						//Yeahlight: Incorrect GM trainer class
-						else
-						{
-							npc_type_array[atoi(row[0])]->class_ = atoi(row[4]) - 3;
-						}
-					}
-					else
-					{
-						npc_type_array[atoi(row[0])]->class_ = atoi(row[4]);
-					}
-					npc_type_array[atoi(row[0])]->cur_hp = atoi(row[5]);
-					npc_type_array[atoi(row[0])]->max_hp = atoi(row[5]);
-					npc_type_array[atoi(row[0])]->gender = atoi(row[6]);
-					npc_type_array[atoi(row[0])]->texture = atoi(row[7]);
-					npc_type_array[atoi(row[0])]->helmtexture = atoi(row[8]);
-					npc_type_array[atoi(row[0])]->size = atof(row[9]);
-					npc_type_array[atoi(row[0])]->runspeed = atof(row[10])/0.64;
-					npc_type_array[atoi(row[0])]->walkspeed = atof(row[10]);
-					npc_type_array[atoi(row[0])]->loottable_id = atoi(row[11]);
-					npc_type_array[atoi(row[0])]->merchanttype = atoi(row[12]);
-					npc_type_array[atoi(row[0])]->body_type = (TBodyType)atoi(row[13]);
-					npc_type_array[atoi(row[0])]->min_dmg = atoi(row[14]);
-					npc_type_array[atoi(row[0])]->max_dmg = atoi(row[15]);
-					npc_type_array[atoi(row[0])]->MR = atoi(row[16]);
-					npc_type_array[atoi(row[0])]->CR = atoi(row[17]);
-					npc_type_array[atoi(row[0])]->DR = atoi(row[18]);
-					npc_type_array[atoi(row[0])]->FR = atoi(row[19]);
-					npc_type_array[atoi(row[0])]->PR = atoi(row[20]);
-					npc_type_array[atoi(row[0])]->AC = atoi(row[21]);
-					npc_type_array[atoi(row[0])]->STR = atoi(row[22]);
-					npc_type_array[atoi(row[0])]->STA = atoi(row[23]);
-					npc_type_array[atoi(row[0])]->DEX = atoi(row[24]);
-					npc_type_array[atoi(row[0])]->AGI = atoi(row[25]);
-					npc_type_array[atoi(row[0])]->INT = atoi(row[26]);
-					npc_type_array[atoi(row[0])]->WIS = atoi(row[27]);
-					npc_type_array[atoi(row[0])]->CHA = atoi(row[28]);
-					strcpy(npc_type_array[atoi(row[0])]->special_attacks, row[29]);
-					npc_type_array[atoi(row[0])]->attack_speed = atoi(row[30]);
-					npc_type_array[atoi(row[0])]->main_hand_texture = atoi(row[31]);
-					npc_type_array[atoi(row[0])]->off_hand_texture = atoi(row[32]);
-					npc_type_array[atoi(row[0])]->hp_regen_rate = atoi(row[33]);
-					npc_type_array[atoi(row[0])]->passiveSeeInvis = atoi(row[34]);
-					npc_type_array[atoi(row[0])]->passiveSeeInvisToUndead = atoi(row[35]);
-					npc_type_array[atoi(row[0])]->spawn_limit = atoi(row[36]);
-					npc_type_array[atoi(row[0])]->db_ATK = atoi(row[37]);
-					npc_type_array[atoi(row[0])]->accuracy = atoi(row[38]);
-					npc_type_array[atoi(row[0])]->avoidance = atoi(row[39]);
-
-					//Database has wrong race type for skelectons (they show as human w/o this fix).
-					if(atoi(row[3]) == 367){
-						npc_type_array[atoi(row[0])]->race = 60;
-					}
+					npc_type_array[atoi(row[0])] = ReadNPCType(row);
 
 					Sleep(0);
 				}
@@ -2661,14 +2670,28 @@ Item_Struct* Database::GetItem(uint32 id)
 #endif
 NPCType* Database::GetNPCType(uint32 id)
 {
-	if (npc_type_array && id <= max_npc_type)
-	{
-		return npc_type_array[id]; 
-	}
-	else
-	{
+	if (!npc_type_array || id == 0 || id > max_npc_type)
 		return 0;
+
+	// LoadNPCTypes only reads the creatures of the zone's spawn groups. Those a quest or a GM calls (quest::spawn2, #spawn)
+	// are read the first time they are asked for: before, nothing came.
+	if (npc_type_array[id] == 0)
+	{
+		char errbuf[MYSQL_ERRMSG_SIZE];
+		char* query = 0;
+		MYSQL_RES* result;
+		if (RunQuery(query, MakeAnyLenString(&query, "SELECT " NPC_TYPE_COLUMNS " FROM npc_types_without WHERE npc_types_without.id=%u", id), errbuf, &result))
+		{
+			MYSQL_ROW row = mysql_fetch_row(result);
+			if (row)
+				npc_type_array[id] = ReadNPCType(row);
+			mysql_free_result(result);
+		}
+		else
+			EQC::Common::Log(EQCLog::Error, CP_DATABASE, "GetNPCType(%u) query failed: %s", id, errbuf);
+		safe_delete_array(query);
 	}
+	return npc_type_array[id];
 }
 
 bool Database::CheckNameFilter(char* name)
